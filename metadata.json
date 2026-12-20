@@ -1,0 +1,6 @@
+{
+  "name": "FORGE AI",
+  "description": "Studio năng suất & xử lý tài liệu thông minh: Document Studio, Slide Generator (PPTX/HTML/PDF), Report Builder, Quiz Maker, Content Studio và AI Editor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
