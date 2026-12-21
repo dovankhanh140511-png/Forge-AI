@@ -11,6 +11,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const TEXT_MODEL = 'gemini-helium';
+const FALLBACK_TEXT_MODEL = 'gemini-3.5-flash-lite';
+let heliumCooldownUntil = 0;
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -21,8 +23,79 @@ function getAiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: {
+      timeout: 25000,
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
   });
+}
+
+function isTransientOrQuotaError(err: unknown): boolean {
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const statusHint =
+    (err as { status?: number; statusCode?: number })?.statusCode ?? (err as { status?: number })?.status;
+  return (
+    statusHint === 429 ||
+    statusHint === 503 ||
+    rawMsg.includes('429') ||
+    rawMsg.includes('503') ||
+    rawMsg.includes('RESOURCE_EXHAUSTED') ||
+    rawMsg.includes('UNAVAILABLE') ||
+    rawMsg.includes('high demand') ||
+    rawMsg.includes('TimeoutError') ||
+    rawMsg.includes('AbortError') ||
+    rawMsg.includes('aborted')
+  );
+}
+
+async function runInteraction(
+  ai: GoogleGenAI,
+  params: Record<string, unknown> & { input: unknown },
+  timeoutMs = 24000
+) {
+  const useHeliumFirst = Date.now() >= heliumCooldownUntil;
+  const primaryModel = useHeliumFirst ? TEXT_MODEL : FALLBACK_TEXT_MODEL;
+
+  try {
+    return await ai.interactions.create(
+      { ...params, model: primaryModel, stream: false } as Parameters<GoogleGenAI['interactions']['create']>[0] & { stream: false },
+      { maxRetries: primaryModel === TEXT_MODEL ? 0 : 2, signal: AbortSignal.timeout(timeoutMs) }
+    );
+  } catch (err) {
+    if (primaryModel === TEXT_MODEL && isTransientOrQuotaError(err)) {
+      heliumCooldownUntil = Date.now() + 5 * 60 * 1000;
+      return await ai.interactions.create(
+        { ...params, model: FALLBACK_TEXT_MODEL, stream: false } as Parameters<GoogleGenAI['interactions']['create']>[0] & { stream: false },
+        { maxRetries: 2, signal: AbortSignal.timeout(timeoutMs) }
+      );
+    }
+    throw err;
+  }
+}
+
+async function streamInteraction(
+  ai: GoogleGenAI,
+  params: Record<string, unknown> & { input: unknown },
+  timeoutMs = 45000
+) {
+  const useHeliumFirst = Date.now() >= heliumCooldownUntil;
+  const primaryModel = useHeliumFirst ? TEXT_MODEL : FALLBACK_TEXT_MODEL;
+
+  try {
+    return await ai.interactions.create(
+      { ...params, model: primaryModel, stream: true } as Parameters<GoogleGenAI['interactions']['create']>[0] & { stream: true },
+      { maxRetries: primaryModel === TEXT_MODEL ? 0 : 2, signal: AbortSignal.timeout(timeoutMs) }
+    );
+  } catch (err) {
+    if (primaryModel === TEXT_MODEL && isTransientOrQuotaError(err)) {
+      heliumCooldownUntil = Date.now() + 5 * 60 * 1000;
+      return await ai.interactions.create(
+        { ...params, model: FALLBACK_TEXT_MODEL, stream: true } as Parameters<GoogleGenAI['interactions']['create']>[0] & { stream: true },
+        { maxRetries: 2, signal: AbortSignal.timeout(timeoutMs) }
+      );
+    }
+    throw err;
+  }
 }
 
 function normalizeAiError(err: unknown): { status: number; message: string; code?: string } {
@@ -30,6 +103,20 @@ function normalizeAiError(err: unknown): { status: number; message: string; code
   const statusHint = (err as { status?: number; statusCode?: number })?.statusCode ??
     (err as { status?: number })?.status;
 
+  if (rawMsg.includes('TimeoutError') || rawMsg.includes('aborted due to timeout')) {
+    return {
+      status: 504,
+      code: 'TIMEOUT',
+      message: 'Máy chủ AI phản hồi quá lâu (timeout). Vui lòng thử lại sau vài giây.',
+    };
+  }
+  if (rawMsg.includes('503') || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('high demand')) {
+    return {
+      status: 503,
+      code: 'SERVICE_UNAVAILABLE',
+      message: 'Hệ thống AI đang quá tải tạm thời (503). Vui lòng thử lại sau ít giây.',
+    };
+  }
   if (rawMsg.includes('RESOURCE_EXHAUSTED') || rawMsg.includes('429') || statusHint === 429) {
     return {
       status: 429,
@@ -72,9 +159,21 @@ function safeJsonParse<T>(raw: string | undefined, fallbackMsg: string): T {
   try {
     return JSON.parse(text) as T;
   } catch {
-    // Strip markdown fences if a model ever wraps JSON
     const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-    return JSON.parse(stripped) as T;
+    try {
+      return JSON.parse(stripped) as T;
+    } catch {
+      const start = stripped.indexOf('{');
+      const end = stripped.lastIndexOf('}');
+      if (start !== -1 && end > start) {
+        try {
+          return JSON.parse(stripped.slice(start, end + 1)) as T;
+        } catch {
+          // fall through
+        }
+      }
+      throw Object.assign(new Error(fallbackMsg), { statusCode: 502 });
+    }
   }
 }
 
@@ -96,9 +195,9 @@ async function startServer() {
 
   // 1. Extract text & summary from PDF or Image using multimodal input
   const extractDocSchema = z.object({
-    filename: z.string().min(1).max(200),
-    mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif']),
-    base64Data: z.string().min(10),
+    filename: z.string().min(1).max(300),
+    mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']),
+    base64Data: z.string().min(4),
     language: z.enum(['vi', 'en']).default('vi'),
   });
 
@@ -106,7 +205,9 @@ async function startServer() {
     try {
       const parsed = extractDocSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: 'Dữ liệu tài liệu tải lên không hợp lệ.' });
+        return res.status(400).json({
+          error: 'Định dạng hoặc dữ liệu tệp tải lên không hợp lệ. Vui lòng thử lại với PDF hoặc ảnh PNG/JPG/WEBP.',
+        });
       }
       const { filename, mimeType, base64Data, language } = parsed.data;
       const ai = getAiClient();
@@ -114,13 +215,12 @@ async function startServer() {
       const blockType = mimeType === 'application/pdf' ? 'document' : 'image';
       const promptText =
         language === 'vi'
-          ? `Hãy đọc toàn bộ tài liệu/hình ảnh "${filename}". Trích xuất chính xác văn bản (bảo toàn cấu trúc tiêu đề, danh sách và số liệu bảng), viết bản tóm tắt ngắn 2–3 câu bằng tiếng Việt, và gợi ý 2–4 tag phân loại. Tuyệt đối KHÔNG bịa thêm dữ liệu không xuất hiện trong nguồn.`
-          : `Read the entire document/image "${filename}". Extract accurate text (preserving headings, lists, and table numbers), write a concise 2–3 sentence summary in English, and suggest 2–4 category tags. Do NOT invent information absent from the source.`;
+          ? `Hãy đọc toàn bộ tài liệu/hình ảnh "${filename}". Trích xuất chính xác văn bản (bảo toàn cấu trúc tiêu đề, danh sách và số liệu bảng). Nếu hình ảnh là biểu đồ, sơ đồ, slide hoặc ảnh chụp có ít chữ, hãy mô tả đầy đủ nội dung trực quan, nhãn, số liệu và thông tin chính nhìn thấy được vào trường extractedText để đảm bảo KHÔNG bao giờ trả về chuỗi rỗng. Viết bản tóm tắt ngắn 2–3 câu bằng tiếng Việt và gợi ý 2–4 tag phân loại. Tuyệt đối KHÔNG bịa thêm dữ liệu không xuất hiện trong nguồn.`
+          : `Read the entire document/image "${filename}". Extract accurate text (preserving headings, lists, and table numbers). If the image is a chart, diagram, slide, or photo with sparse text, also include a clear factual description of visible visual elements, labels, and numbers in extractedText so extractedText is NEVER empty. Write a concise 2–3 sentence summary in English and suggest 2–4 category tags. Do NOT invent information absent from the source.`;
 
-      const interaction = await ai.interactions.create({
-        model: TEXT_MODEL,
+      const interaction = await runInteraction(ai, {
         system_instruction:
-          'You are a high-accuracy document processing engine. Extract verbatim text and numbers from the provided file without hallucination. Return strictly valid JSON matching the requested schema.',
+          'You are a high-accuracy document processing and multimodal OCR engine. Extract verbatim text, table numbers, and factual visual descriptions from the provided file without hallucination. Return strictly valid JSON matching the requested schema.',
         input: [
           {
             type: blockType,
@@ -149,7 +249,16 @@ async function startServer() {
         interaction.output_text,
         'Không nhận được kết quả trích xuất từ tài liệu.'
       );
-      return res.json(data);
+      const summary = (data.summary ?? '').trim();
+      const extractedText =
+        (data.extractedText ?? '').trim() ||
+        summary ||
+        `Tài liệu hình ảnh "${filename}" đã được nạp (chưa nhận diện được văn bản rõ ràng).`;
+      return res.json({
+        extractedText,
+        summary: summary || extractedText.slice(0, 220),
+        tags: Array.isArray(data.tags) && data.tags.length > 0 ? data.tags : ['Hình ảnh'],
+      });
     } catch (err) {
       const normalized = normalizeAiError(err);
       return res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
@@ -170,12 +279,12 @@ async function startServer() {
     documents: z
       .array(
         z.object({
-          name: z.string().min(1).max(200),
-          content: z.string().min(1),
+          name: z.string().min(1).max(300),
+          content: z.string().trim().min(1, 'Tài liệu nguồn chưa có nội dung văn bản.'),
         })
       )
       .min(1)
-      .max(6),
+      .max(10),
     instruction: z.string().max(4000).optional().default(''),
     targetLanguage: z.string().max(50).optional().default('Tiếng Việt'),
   });
@@ -184,34 +293,41 @@ async function startServer() {
     try {
       const parsed = docTaskSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: 'Thiếu tài liệu nguồn hoặc tham số tác vụ.' });
+        return res.status(400).json({
+          error: 'Tài liệu nguồn chưa có nội dung văn bản hợp lệ hoặc tham số tác vụ chưa đúng.',
+        });
       }
       const { task, documents, instruction, targetLanguage } = parsed.data;
       const ai = getAiClient();
 
+      const perDocBudget = Math.max(4000, Math.floor(45000 / documents.length));
       const combinedContext = documents
-        .map((d, i) => `=== TÀI LIỆU ${i + 1}: ${d.name} ===\n${truncateContext(d.content, 24000)}`)
+        .map((d, i) => `=== TÀI LIỆU ${i + 1}: ${d.name} ===\n${truncateContext(d.content, perDocBudget)}`)
         .join('\n\n');
+
+      const multiDocNote =
+        documents.length > 1
+          ? ` (Tổng hợp xuyên suốt cả ${documents.length} tài liệu nguồn và nêu rõ nguồn theo từng ý.)`
+          : '';
 
       const taskDirective: Record<string, string> = {
         summarize:
-          'Tạo bản tóm tắt cấu trúc gồm: (1) Tổng quan ngắn gọn, (2) Các luận điểm & số liệu chính, (3) Kết luận / điểm cần lưu ý.',
+          `Tạo bản tóm tắt & tổng hợp thông tin có cấu trúc gồm: (1) Tổng quan ngắn gọn, (2) Các luận điểm & số liệu chính, (3) Kết luận / điểm cần lưu ý.${multiDocNote} ${instruction}`,
         rewrite:
-          `Viết lại nội dung tài liệu mạch lạc, chuyên nghiệp, dễ đọc hơn nhưng giữ nguyên 100% ý nghĩa và số liệu gốc. ${instruction}`,
+          `Viết lại nội dung tài liệu mạch lạc, chuyên nghiệp, dễ đọc hơn nhưng giữ nguyên 100% ý nghĩa và số liệu gốc.${multiDocNote} ${instruction}`,
         translate:
           `Dịch chính xác toàn bộ nội dung sang ${targetLanguage}, giữ nguyên cấu trúc tiêu đề, thuật ngữ chuyên ngành và số liệu.`,
         structure:
-          'Phân tích cấu trúc tài liệu: mục tiêu, bố cục từng phần, luận điểm trung tâm, bằng chứng/số liệu và các khoảng trống thông tin nếu có.',
+          `Phân tích cấu trúc tài liệu: mục tiêu, bố cục từng phần, luận điểm trung tâm, bằng chứng/số liệu và các khoảng trống thông tin nếu có.${multiDocNote} ${instruction}`,
         extract_data:
-          'Trích xuất toàn bộ số liệu, mốc thời gian, thực thể hoặc bảng thông tin quan trọng trong tài liệu thành bảng cấu trúc (field table). Nếu không có bảng số liệu rõ ràng, liệt kê các cặp thuộc tính–giá trị xác thực từ nguồn.',
+          `Trích xuất toàn bộ số liệu, mốc thời gian, thực thể hoặc bảng thông tin quan trọng trong tài liệu thành bảng cấu trúc (field table). Nếu không có bảng số liệu rõ ràng, liệt kê các cặp thuộc tính–giá trị xác thực từ nguồn.${multiDocNote} ${instruction}`,
         qa:
           `Trả lời câu hỏi sau CHỈ DỰA TRÊN tài liệu nguồn đã cung cấp. Nếu tài liệu không đề cập, hãy nói rõ "Tài liệu nguồn không chứa thông tin này." Câu hỏi: ${instruction}`,
         compare:
           `So sánh chi tiết các tài liệu nguồn theo: điểm tương đồng, điểm khác biệt, mâu thuẫn số liệu (nếu có) và bảng đối chiếu tổng hợp. ${instruction}`,
       };
 
-      const interaction = await ai.interactions.create({
-        model: TEXT_MODEL,
+      const interaction = await runInteraction(ai, {
         system_instruction:
           'You are FORGE AI Document Analyst. Ground every claim strictly in the provided source documents. Never fabricate statistics, dates, or quotes. Cite source document names in the citations array. Write responses in Vietnamese unless translating to another language.',
         input: `${taskDirective[task]}\n\n${combinedContext}`,
@@ -267,7 +383,7 @@ async function startServer() {
   // 3. Slide Outline Generator
   const slideOutlineSchema = z.object({
     topic: z.string().min(2).max(500),
-    sourceText: z.string().max(60000).optional().default(''),
+    sourceText: z.string().max(400000).optional().default(''),
     slideCount: z.number().int().min(3).max(20).default(7),
     audience: z.string().max(200).default('Đại chúng / Chuyên viên'),
     style: z.string().max(200).default('Hiện đại, tối giản'),
@@ -294,8 +410,7 @@ ${sourceText ? `\nTài liệu nguồn tham chiếu (không bịa số liệu ngo
 
 Slide 1 nên dùng layout "title", slide cuối nên dùng layout "closing". Các slide giữa đa dạng hóa layout từ: bullets, two-column, visual-right, metrics, timeline, quote.`;
 
-      const interaction = await ai.interactions.create({
-        model: TEXT_MODEL,
+      const interaction = await runInteraction(ai, {
         system_instruction:
           'You are an executive presentation architect. Design crisp, logical, scannable slide outlines where every slide communicates one clear takeaway.',
         input: prompt,
@@ -354,7 +469,7 @@ Slide 1 nên dùng layout "title", slide cuối nên dùng layout "closing". Cá
   const slideDeckSchema = z.object({
     topic: z.string().min(2).max(500),
     deckTitle: z.string().max(300).optional(),
-    sourceText: z.string().max(60000).optional().default(''),
+    sourceText: z.string().max(400000).optional().default(''),
     audience: z.string().max(200).default('Đại chúng'),
     style: z.string().max(200).default('Hiện đại, tối giản'),
     purpose: z.string().max(300).default('Trình bày và thuyết phục'),
@@ -399,8 +514,7 @@ Dàn ý đã duyệt:
 ${JSON.stringify(outline, null, 2)}
 ${sourceText ? `\nTài liệu nguồn:\n${truncateContext(sourceText, 25000)}` : ''}`;
 
-      const interaction = await ai.interactions.create({
-        model: TEXT_MODEL,
+      const interaction = await runInteraction(ai, {
         system_instruction:
           'You produce clean, editable, structured 16:9 presentation JSON ready for pptxgenjs export. Keep slide copy tight and executive-ready. Never fabricate quantitative statistics absent from source text.',
         input: prompt,
@@ -499,7 +613,7 @@ ${sourceText ? `\nTài liệu nguồn:\n${truncateContext(sourceText, 25000)}` :
   const reportSchema = z.object({
     topic: z.string().min(2).max(500),
     reportType: z.enum(['academic', 'research', 'project', 'analysis', 'study_guide']).default('research'),
-    sourceText: z.string().max(60000).optional().default(''),
+    sourceText: z.string().max(400000).optional().default(''),
     language: z.enum(['vi', 'en']).default('vi'),
     author: z.string().max(150).optional().default('FORGE AI Workspace'),
     sectionCount: z.number().int().min(3).max(8).default(5),
@@ -534,8 +648,7 @@ Yêu cầu:
 - Kèm ít nhất 1–2 bảng dữ liệu (hasTable: true) nơi phù hợp.
 - Nếu tài liệu nguồn có số liệu so sánh hoặc tỷ lệ %, gắn thêm biểu đồ (hasChart: true) với mảng data gồm 3–6 điểm để hiển thị bằng Recharts. Nếu KHÔNG có số liệu định lượng trong nguồn, đặt hasChart: false thay vì bịa số.`;
 
-      const interaction = await ai.interactions.create({
-        model: TEXT_MODEL,
+      const interaction = await runInteraction(ai, {
         system_instruction:
           'You are a senior research & strategy report writer. Produce structured, publication-ready reports with executive summaries, formatted tables, and strictly source-grounded chart datasets. Do not fabricate metrics.',
         input: prompt,
@@ -641,7 +754,7 @@ Yêu cầu:
   // 7. Quiz & Flashcard Maker
   const quizSchema = z.object({
     topic: z.string().min(2).max(500),
-    sourceText: z.string().max(60000).optional().default(''),
+    sourceText: z.string().max(400000).optional().default(''),
     difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
     multipleChoiceCount: z.number().int().min(0).max(20).default(5),
     essayCount: z.number().int().min(0).max(10).default(2),
@@ -679,8 +792,7 @@ Quy tắc:
 - Mọi câu hỏi đều phải có "explanation" rõ ràng giải thích vì sao đáp án đó đúng.
 - Flashcard ngắn gọn, mặt trước là câu hỏi/khái niệm, mặt sau là định nghĩa/đáp án, kèm gợi ý ngắn nếu cần.`;
 
-      const interaction = await ai.interactions.create({
-        model: TEXT_MODEL,
+      const interaction = await runInteraction(ai, {
         system_instruction:
           'You are a rigorous instructional designer. Craft accurate assessment questions grounded in the provided material, with unambiguous correct answers and clear educational explanations.',
         input: prompt,
@@ -739,10 +851,10 @@ Quy tắc:
   // 8. Content Studio (SSE Streaming)
   const contentStreamSchema = z.object({
     kind: z.enum(['article', 'promo', 'description', 'script', 'email', 'social', 'grammar']),
-    prompt: z.string().min(3).max(8000),
+    prompt: z.string().min(3).max(12000),
     tone: z.string().max(150).default('Chuyên nghiệp & rõ ràng'),
     language: z.enum(['vi', 'en']).default('vi'),
-    sourceText: z.string().max(30000).optional().default(''),
+    sourceText: z.string().max(400000).optional().default(''),
   });
 
   app.post('/api/ai/content-stream', async (req: Request, res: Response) => {
@@ -773,13 +885,15 @@ Quy tắc:
 
     try {
       const ai = getAiClient();
-      const stream = await ai.interactions.create({
-        model: TEXT_MODEL,
-        system_instruction: `You are FORGE AI Content Studio. Produce crisp, authentic, publication-grade Markdown copy (no raw HTML) in ${langLabel}. Tone: ${tone}. ${kindGuide[kind]}`,
-        input: `${prompt}${sourceText ? `\n\nTài liệu tham chiếu:\n${truncateContext(sourceText, 18000)}` : ''}`,
-        stream: true,
-        store: false,
-      });
+      const stream = await streamInteraction(
+        ai,
+        {
+          system_instruction: `You are FORGE AI Content Studio. Produce crisp, authentic, publication-grade Markdown copy (no raw HTML) in ${langLabel}. Tone: ${tone}. ${kindGuide[kind]}`,
+          input: `${prompt}${sourceText ? `\n\nTài liệu tham chiếu:\n${truncateContext(sourceText, 18000)}` : ''}`,
+          store: false,
+        },
+        45000
+      );
 
       for await (const event of stream) {
         if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
@@ -808,7 +922,7 @@ Quy tắc:
       'explain',
       'translate',
     ]),
-    selectedText: z.string().min(1).max(20000),
+    selectedText: z.string().trim().min(1).max(120000),
     parameter: z.string().max(200).optional().default(''),
   });
 
@@ -833,11 +947,10 @@ Quy tắc:
         translate: `Dịch chính xác đoạn văn sau sang ${parameter || 'English'}:`,
       };
 
-      const interaction = await ai.interactions.create({
-        model: TEXT_MODEL,
+      const interaction = await runInteraction(ai, {
         system_instruction:
           'You are a precision inline editorial engine. Return strictly the transformed text (or explanation if requested) in Markdown with zero conversational filler or meta commentary.',
-        input: `${prompts[action]}\n\n"""\n${selectedText}\n"""`,
+        input: `${prompts[action]}\n\n"""\n${truncateContext(selectedText, 30000)}\n"""`,
         store: false,
       });
 

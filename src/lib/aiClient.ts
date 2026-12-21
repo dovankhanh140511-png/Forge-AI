@@ -10,12 +10,44 @@ import {
   Flashcard,
 } from '../types/forge';
 
-async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+async function postJson<T>(url: string, body: unknown, signal?: AbortSignal, timeoutMs = 45000): Promise<T> {
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort();
+    } else {
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  let timedOut = false;
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    window.clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
+    if (timedOut) {
+      throw new Error('Máy chủ AI phản hồi quá lâu (hết thời gian chờ). Vui lòng thử lại.');
+    }
+    throw err;
+  }
+  window.clearTimeout(timer);
+  if (signal) signal.removeEventListener('abort', onExternalAbort);
+
+  if (res.status === 413) {
+    throw new Error('Dữ liệu gửi lên quá lớn (HTTP 413). Hãy chọn tệp hoặc ảnh có dung lượng nhỏ hơn.');
+  }
   let payload: { error?: string; code?: string } & T;
   try {
     payload = await res.json();
@@ -31,13 +63,16 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return payload;
 }
 
-export async function aiExtractDocument(params: {
-  filename: string;
-  mimeType: string;
-  base64Data: string;
-  language: 'vi' | 'en';
-}): Promise<{ extractedText: string; summary: string; tags: string[] }> {
-  return postJson('/api/ai/extract-document', params);
+export async function aiExtractDocument(
+  params: {
+    filename: string;
+    mimeType: string;
+    base64Data: string;
+    language: 'vi' | 'en';
+  },
+  signal?: AbortSignal
+): Promise<{ extractedText: string; summary: string; tags: string[] }> {
+  return postJson('/api/ai/extract-document', params, signal, 40000);
 }
 
 export async function aiDocumentTask(params: {
@@ -147,24 +182,38 @@ export async function aiStreamContent(
   let buffer = '';
   let fullText = '';
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n\n');
-    buffer = lines.pop() ?? '';
-    for (const chunk of lines) {
-      const line = chunk.trim();
+  const processEventBlock = (block: string) => {
+    for (const rawLine of block.split(/\r?\n/)) {
+      const line = rawLine.trim();
       if (!line.startsWith('data:')) continue;
       const raw = line.slice(5).trim();
-      if (!raw) continue;
-      const evt = JSON.parse(raw) as { delta?: string; done?: boolean; error?: string };
+      if (!raw || raw === '[DONE]') continue;
+      let evt: { delta?: string; done?: boolean; error?: string };
+      try {
+        evt = JSON.parse(raw) as { delta?: string; done?: boolean; error?: string };
+      } catch {
+        continue;
+      }
       if (evt.error) throw new Error(evt.error);
       if (evt.delta) {
         fullText += evt.delta;
         onDelta(evt.delta);
       }
     }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop() ?? '';
+    for (const chunk of parts) {
+      processEventBlock(chunk);
+    }
+  }
+  if (buffer.trim()) {
+    processEventBlock(buffer);
   }
   return fullText;
 }

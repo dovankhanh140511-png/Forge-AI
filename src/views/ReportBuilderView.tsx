@@ -29,6 +29,7 @@ import {
 } from '../lib/ecosystem';
 import { MarkdownView } from '../components/MarkdownView';
 import { CitationsBlock } from '../components/CitationsBlock';
+import { compactContextText } from '../lib/fileParser';
 
 const CHART_COLORS = ['#4F7CFF', '#10B981', '#F59E0B', '#0EA5E9', '#8B5CF6', '#EC4899'];
 
@@ -146,11 +147,13 @@ export const ReportBuilderView: React.FC = () => {
     setGenerating(true);
     try {
       const mergedCitations = collectCitations(pendingCitations, documents, selectedDocIds);
-      const sourceText =
+      const sourceText = compactContextText(
         documents
           .filter((d) => selectedDocIds.includes(d.id))
           .map((d) => `--- ${d.name} ---\n${d.extractedText}`)
-          .join('\n\n') + formatCitationsForPrompt(mergedCitations);
+          .join('\n\n') + formatCitationsForPrompt(mergedCitations),
+        60000
+      );
 
       const res = await aiGenerateReport({
         topic: topic.trim(),

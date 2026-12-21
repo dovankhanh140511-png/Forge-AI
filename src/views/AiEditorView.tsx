@@ -17,7 +17,7 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import { aiEditorAction } from '../lib/aiClient';
 import { uid } from '../lib/storage';
 import { exportTextFile } from '../lib/exporters';
-import { formatRelativeTime } from '../lib/fileParser';
+import { compactContextText, formatRelativeTime } from '../lib/fileParser';
 import { MarkdownView } from '../components/MarkdownView';
 
 type EditorActionId =
@@ -57,6 +57,7 @@ export const AiEditorView: React.FC = () => {
   } = useWorkspace();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const draftIdRef = useRef<string>('');
   const [draftId, setDraftId] = useState<string>('');
   const [title, setTitle] = useState('Bản thảo chưa đặt tên');
   const [content, setContent] = useState('');
@@ -113,11 +114,17 @@ export const AiEditorView: React.FC = () => {
     }
   }, [handoff, consumeHandoff, draftId, editorDrafts, saveEditorDraft]);
 
-  // Autosave draft after 1s idle
+  useEffect(() => {
+    draftIdRef.current = draftId;
+  }, [draftId]);
+
+  // Autosave draft after 1s idle, guarded against rapid draft switching
   useEffect(() => {
     if (!draftId || (!content.trim() && title === 'Bản thảo chưa đặt tên')) return;
+    const currentId = draftId;
     const t = setTimeout(() => {
-      saveEditorDraft({ id: draftId, projectId: null, title, content, updatedAt: Date.now() }).catch(() => {});
+      if (draftIdRef.current !== currentId) return;
+      saveEditorDraft({ id: currentId, projectId: null, title, content, updatedAt: Date.now() }).catch(() => {});
     }, 1000);
     return () => clearTimeout(t);
   }, [draftId, title, content, saveEditorDraft]);
@@ -167,7 +174,11 @@ export const AiEditorView: React.FC = () => {
     setBusyAction(action);
     try {
       const parameter = action === 'tone' ? toneParam : action === 'translate' ? translateLang : undefined;
-      const { result } = await aiEditorAction({ action, selectedText: targetText, parameter });
+      const { result } = await aiEditorAction({
+        action,
+        selectedText: compactContextText(targetText, 50000),
+        parameter,
+      });
       const label = EDITOR_ACTIONS.find((a) => a.id === action)?.label ?? action;
       setProposal({
         actionLabel: label,

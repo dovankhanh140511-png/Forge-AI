@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   Download,
   FileCode2,
@@ -37,7 +38,13 @@ import {
 } from '../lib/ecosystem';
 import { SlideCanvas } from '../components/SlideCanvas';
 import { CitationsBlock } from '../components/CitationsBlock';
-import { readFileAsDataUrl } from '../lib/fileParser';
+import {
+  compactContextText,
+  extractImagesFromClipboardData,
+  isImageFile,
+  normalizeImageFile,
+  readImagesFromNavigatorClipboard,
+} from '../lib/fileParser';
 
 const LAYOUT_OPTIONS: Array<{ id: SlideLayout; label: string }> = [
   { id: 'title', label: 'Trang bìa' },
@@ -91,6 +98,7 @@ export const SlideGeneratorView: React.FC = () => {
 
   const [fullscreen, setFullscreen] = useState(false);
   const [showNotesInFs, setShowNotesInFs] = useState(false);
+  const [processingSlideImage, setProcessingSlideImage] = useState(false);
 
   const activeDeck = presentations.find((p) => p.id === activeDeckId) ?? presentations[0] ?? null;
   const activeSlide = activeDeck?.slides[activeSlideIdx] ?? activeDeck?.slides[0] ?? null;
@@ -126,10 +134,13 @@ export const SlideGeneratorView: React.FC = () => {
   const getMergedCitations = () => collectCitations(pendingCitations, documents, selectedDocIds);
 
   const getSourceText = () =>
-    documents
-      .filter((d) => selectedDocIds.includes(d.id))
-      .map((d) => `--- ${d.name} ---\n${d.extractedText}`)
-      .join('\n\n') + formatCitationsForPrompt(getMergedCitations());
+    compactContextText(
+      documents
+        .filter((d) => selectedDocIds.includes(d.id))
+        .map((d) => `--- ${d.name} ---\n${d.extractedText}`)
+        .join('\n\n') + formatCitationsForPrompt(getMergedCitations()),
+      60000
+    );
 
   const handleGenerateOutline = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -268,17 +279,58 @@ export const SlideGeneratorView: React.FC = () => {
     setActiveSlideIdx(target);
   };
 
-  const handleUploadSlideImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeSlide) return;
-    if (file.size > 4 * 1024 * 1024) {
-      notify('warning', 'Vui lòng chọn ảnh dưới 4 MB để tối ưu lưu trữ và xuất PPTX.');
+  const applySlideImageFile = async (file: File) => {
+    if (!activeSlide || processingSlideImage) return;
+    if (!isImageFile(file)) {
+      notify('error', 'Tệp không phải hình ảnh hợp lệ. Vui lòng chọn hoặc dán ảnh PNG, JPG, WEBP, GIF hoặc BMP.');
       return;
     }
-    const dataUrl = await readFileAsDataUrl(file);
-    await updateSlide(activeSlideIdx, { visualType: 'image', imageUrl: dataUrl });
-    notify('success', 'Đã chèn hình ảnh vào slide.');
+    setProcessingSlideImage(true);
+    try {
+      const normalized = await normalizeImageFile(file, {
+        maxDimension: 1600,
+        maxBytes: 1.5 * 1024 * 1024,
+      });
+      await updateSlide(activeSlideIdx, { visualType: 'image', imageUrl: normalized.dataUrl });
+      notify('success', 'Đã chèn hình ảnh vào slide.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Không thể xử lý hình ảnh đã chọn.');
+    } finally {
+      setProcessingSlideImage(false);
+    }
+  };
+
+  useEffect(() => {
+    if (mode !== 'edit' || !activeSlide) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const pastedImages = extractImagesFromClipboardData(e.clipboardData);
+      if (pastedImages.length === 0) return;
+      e.preventDefault();
+      void applySlideImageFile(pastedImages[0]);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  });
+
+  const handleUploadSlideImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     e.target.value = '';
+    if (!file) return;
+    await applySlideImageFile(file);
+  };
+
+  const handlePasteSlideImageClick = async () => {
+    if (!activeSlide || processingSlideImage) return;
+    try {
+      const images = await readImagesFromNavigatorClipboard();
+      if (images[0]) {
+        await applySlideImageFile(images[0]);
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const msg = err instanceof Error ? err.message : 'Không thể đọc ảnh từ clipboard.';
+      notify(code === 'CLIPBOARD_EMPTY' ? 'warning' : 'info', msg);
+    }
   };
 
   const handleExportPptx = async () => {
@@ -870,15 +922,36 @@ export const SlideGeneratorView: React.FC = () => {
               </div>
 
               <div className="space-y-2">
-                <button
-                  onClick={() => imgInputRef.current?.click()}
-                  className="w-full h-9 px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center justify-center gap-1.5"
-                >
-                  <ImagePlus className="w-3.5 h-3.5" />
-                  Tải ảnh minh họa lên (PNG/JPG/WEBP)
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={processingSlideImage}
+                    onClick={() => imgInputRef.current?.click()}
+                    className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                  >
+                    {processingSlideImage ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ImagePlus className="w-3.5 h-3.5" />
+                    )}
+                    Tải ảnh lên
+                  </button>
+                  <button
+                    type="button"
+                    disabled={processingSlideImage}
+                    onClick={handlePasteSlideImageClick}
+                    className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    Dán ảnh (Ctrl+V)
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Hỗ trợ PNG, JPG, WEBP, GIF, BMP hoặc dán trực tiếp từ clipboard; tự động nén nét để xuất PPTX.
+                </p>
                 {activeSlide.imageUrl && (
                   <button
+                    type="button"
                     onClick={() => updateSlide(activeSlideIdx, { imageUrl: undefined, visualType: 'none' })}
                     className="w-full h-8 px-3 rounded-lg text-xs text-rose-500 hover:bg-rose-500/10"
                   >
@@ -888,7 +961,7 @@ export const SlideGeneratorView: React.FC = () => {
                 <input
                   ref={imgInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/*"
                   className="hidden"
                   onChange={handleUploadSlideImage}
                 />

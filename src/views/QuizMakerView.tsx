@@ -24,6 +24,7 @@ import {
   formatCitationsForPrompt,
 } from '../lib/ecosystem';
 import { CitationsBlock } from '../components/CitationsBlock';
+import { compactContextText } from '../lib/fileParser';
 
 const DIFF_LABELS: Record<QuizDifficulty, string> = {
   easy: 'Cơ bản (Dễ)',
@@ -86,14 +87,20 @@ export const QuizMakerView: React.FC = () => {
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!topic.trim()) return;
+    if (mcCount === 0 && essayCount === 0 && fcCount === 0) {
+      notify('warning', 'Hãy chọn ít nhất 1 câu trắc nghiệm, tự luận hoặc thẻ flashcard.');
+      return;
+    }
     setGenerating(true);
     try {
       const mergedCitations = collectCitations(pendingCitations, documents, selectedDocIds);
-      const sourceText =
+      const sourceText = compactContextText(
         documents
           .filter((d) => selectedDocIds.includes(d.id))
           .map((d) => `--- ${d.name} ---\n${d.extractedText}`)
-          .join('\n\n') + formatCitationsForPrompt(mergedCitations);
+          .join('\n\n') + formatCitationsForPrompt(mergedCitations),
+        60000
+      );
 
       const res = await aiGenerateQuiz({
         topic: topic.trim(),
@@ -229,8 +236,12 @@ export const QuizMakerView: React.FC = () => {
             </button>
             <button
               onClick={async () => {
-                await exportQuizDocx(activeQuiz);
-                notify('success', 'Đã xuất đề kiểm tra DOCX.');
+                try {
+                  await exportQuizDocx(activeQuiz);
+                  notify('success', 'Đã xuất đề kiểm tra DOCX.');
+                } catch (err) {
+                  notify('error', err instanceof Error ? err.message : 'Lỗi xuất tệp DOCX.');
+                }
               }}
               className="h-9 px-3 rounded-lg text-xs font-medium bg-[#2563EB] dark:bg-[#4F7CFF] text-white flex items-center gap-1.5"
             >

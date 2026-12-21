@@ -1,11 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Download, Loader2, PenLine, Square, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { ContentKind, GeneratedContent } from '../types/forge';
 import { aiStreamContent } from '../lib/aiClient';
 import { uid } from '../lib/storage';
 import { exportTextFile } from '../lib/exporters';
-import { formatRelativeTime } from '../lib/fileParser';
+import { compactContextText, formatRelativeTime } from '../lib/fileParser';
 import { MarkdownView } from '../components/MarkdownView';
 
 const CONTENT_KINDS: Array<{ id: ContentKind; label: string }> = [
@@ -52,6 +52,12 @@ export const ContentStudioView: React.FC = () => {
   const [previewMode, setPreviewMode] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(null);
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prompt.trim()) return;
@@ -64,7 +70,8 @@ export const ContentStudioView: React.FC = () => {
     setOutput('');
     setPreviewMode(false);
     const draftTitle = title.trim() || prompt.trim().slice(0, 60);
-    const sourceText = documents.find((d) => d.id === sourceDocId)?.extractedText ?? '';
+    const rawSource = documents.find((d) => d.id === sourceDocId)?.extractedText ?? '';
+    const sourceText = rawSource ? compactContextText(rawSource, 30000) : '';
 
     try {
       const fullText = await aiStreamContent(
@@ -274,6 +281,7 @@ export const ContentStudioView: React.FC = () => {
                       setOutput(c.content);
                       setKind(c.kind);
                       setTone(c.tone);
+                      setLanguage(c.language);
                       setPrompt(c.prompt);
                       setPreviewMode(true);
                     }}

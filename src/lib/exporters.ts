@@ -131,15 +131,19 @@ export async function exportPresentationPptx(pres: Presentation): Promise<void> 
           color: muted,
         });
       }
-      if (s.imageUrl) {
-        slide.addImage({
-          data: s.imageUrl,
-          x: 8.6,
-          y: 1.6,
-          w: 4.1,
-          h: 3.1,
-          sizing: { type: 'cover', w: 4.1, h: 3.1 },
-        });
+      if (s.imageUrl && s.imageUrl.startsWith('data:image/') && !s.imageUrl.startsWith('data:image/svg')) {
+        try {
+          slide.addImage({
+            data: s.imageUrl,
+            x: 8.6,
+            y: 1.6,
+            w: 4.1,
+            h: 3.1,
+            sizing: { type: 'cover', w: 4.1, h: 3.1 },
+          });
+        } catch {
+          // Skip invalid image safely instead of failing PPTX export
+        }
       }
       continue;
     }
@@ -392,15 +396,19 @@ export async function exportPresentationPptx(pres: Presentation): Promise<void> 
     );
 
     if (hasVisual) {
-      if (s.visualType === 'image' && s.imageUrl) {
-        slide.addImage({
-          data: s.imageUrl,
-          x: 7.1,
-          y: topY + 0.15,
-          w: 5.55,
-          h: 4.3,
-          sizing: { type: 'contain', w: 5.55, h: 4.3 },
-        });
+      if (s.visualType === 'image' && s.imageUrl && s.imageUrl.startsWith('data:image/') && !s.imageUrl.startsWith('data:image/svg')) {
+        try {
+          slide.addImage({
+            data: s.imageUrl,
+            x: 7.1,
+            y: topY + 0.15,
+            w: 5.55,
+            h: 4.3,
+            sizing: { type: 'contain', w: 5.55, h: 4.3 },
+          });
+        } catch {
+          // Skip invalid image safely instead of failing PPTX export
+        }
       } else if (s.visualType === 'chart' && s.chartData && s.chartData.length > 0) {
         slide.addChart(
           pptx.ChartType.bar,

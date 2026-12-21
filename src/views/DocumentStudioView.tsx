@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckSquare,
+  ClipboardPaste,
   Download,
   FileText,
   GraduationCap,
@@ -18,7 +19,12 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useEcosystem } from '../context/EcosystemContext';
 import { DocumentAnalysis, ForgeDocument } from '../types/forge';
-import { formatBytes, parseUploadedFile } from '../lib/fileParser';
+import {
+  extractImagesFromClipboardData,
+  formatBytes,
+  parseUploadedFile,
+  readImagesFromNavigatorClipboard,
+} from '../lib/fileParser';
 import { aiDocumentTask, aiExtractDocument } from '../lib/aiClient';
 import { uid } from '../lib/storage';
 import { exportTextFile } from '../lib/exporters';
@@ -55,6 +61,8 @@ export const DocumentStudioView: React.FC = () => {
   const { openSendModal } = useEcosystem();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const editDocIdRef = useRef<string | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(documents[0]?.id ?? null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -82,76 +90,144 @@ export const DocumentStudioView: React.FC = () => {
 
   useEffect(() => {
     if (activeDoc) {
+      editDocIdRef.current = activeDoc.id;
       setEditText(activeDoc.extractedText);
+    } else {
+      editDocIdRef.current = null;
+      setEditText('');
     }
   }, [activeDoc?.id]);
 
-  // Keep autosave debounce for edited extracted text
+  // Keep autosave debounce for edited extracted text, guarded against doc switches
   useEffect(() => {
-    if (!activeDoc) return;
+    if (!activeDoc || editDocIdRef.current !== activeDoc.id) return;
     if (editText === activeDoc.extractedText) return;
+    const targetId = activeDoc.id;
+    const snapshotDoc = activeDoc;
     const t = setTimeout(() => {
-      saveDocument({ ...activeDoc, extractedText: editText, updatedAt: Date.now() }).catch(() => {});
+      if (editDocIdRef.current !== targetId) return;
+      saveDocument({ ...snapshotDoc, extractedText: editText, updatedAt: Date.now() }).catch(() => {});
     }, 1000);
     return () => clearTimeout(t);
   }, [editText, activeDoc, saveDocument]);
 
-  const handleFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const processIncomingFiles = async (fileList: FileList | File[] | null) => {
+    const incoming = fileList ? Array.from(fileList) : [];
+    if (incoming.length === 0) return;
+
+    uploadAbortRef.current?.abort();
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     setUploading(true);
+    let successCount = 0;
     try {
-      for (const file of Array.from(files)) {
-        const parsed = await parseUploadedFile(file);
-        let extractedText = parsed.extractedText ?? '';
-        let summary = '';
-        let tags: string[] = [];
+      for (const file of incoming) {
+        if (controller.signal.aborted) break;
+        try {
+          const parsed = await parseUploadedFile(file);
+          if (controller.signal.aborted) break;
+          let extractedText = (parsed.extractedText ?? '').trim();
+          let summary = '';
+          let tags: string[] = [];
 
-        if (parsed.requiresAiExtraction && parsed.base64Data) {
-          notify('info', `Đang đọc và trích xuất ${file.name} bằng AI...`);
-          const aiRes = await aiExtractDocument({
-            filename: file.name,
+          if (parsed.requiresAiExtraction && parsed.base64Data) {
+            notify('info', `Đang đọc và trích xuất "${parsed.name}" bằng AI...`);
+            const aiRes = await aiExtractDocument(
+              {
+                filename: parsed.name,
+                mimeType: parsed.mimeType,
+                base64Data: parsed.base64Data,
+                language: prefs.defaultLanguage,
+              },
+              controller.signal
+            );
+            extractedText = (aiRes.extractedText || aiRes.summary || '').trim();
+            summary = (aiRes.summary || extractedText.slice(0, 220)).trim();
+            tags = Array.isArray(aiRes.tags) && aiRes.tags.length > 0 ? aiRes.tags : ['Tài liệu'];
+          } else {
+            summary = extractedText.slice(0, 220).replace(/\s+/g, ' ').trim();
+            tags = [parsed.name.split('.').pop()?.toUpperCase() || 'TXT'];
+          }
+
+          if (!extractedText) {
+            extractedText = summary || `Tệp "${parsed.name}" chưa có văn bản trích xuất.`;
+          }
+
+          const now = Date.now();
+          const doc: ForgeDocument = {
+            id: uid('doc'),
+            projectId: null,
+            name: parsed.name,
             mimeType: parsed.mimeType,
-            base64Data: parsed.base64Data,
-            language: prefs.defaultLanguage,
+            size: parsed.size,
+            extractedText,
+            summary,
+            tags,
+            sourceImageUrl: parsed.previewImageUrl,
+            analyses: [],
+            createdAt: now,
+            updatedAt: now,
+          };
+          await saveDocument(doc);
+          setSelectedId(doc.id);
+          successCount += 1;
+          await logHistory({
+            module: 'documents',
+            title: doc.name,
+            targetId: doc.id,
+            action: 'Tải lên tài liệu',
+            summary: `Đã trích xuất ${extractedText.length.toLocaleString('vi-VN')} ký tự.`,
           });
-          extractedText = aiRes.extractedText;
-          summary = aiRes.summary;
-          tags = aiRes.tags;
-        } else {
-          summary = extractedText.slice(0, 220).replace(/\s+/g, ' ').trim();
-          tags = [file.name.split('.').pop()?.toUpperCase() || 'TXT'];
+        } catch (err) {
+          if ((err as Error)?.name === 'AbortError') {
+            notify('info', 'Đã hủy đọc tệp.');
+            break;
+          }
+          notify(
+            'error',
+            `Không thể xử lý "${file.name}": ${err instanceof Error ? err.message : 'Lỗi không xác định.'}`
+          );
         }
-
-        const now = Date.now();
-        const doc: ForgeDocument = {
-          id: uid('doc'),
-          projectId: null,
-          name: file.name,
-          mimeType: parsed.mimeType,
-          size: parsed.size,
-          extractedText,
-          summary,
-          tags,
-          sourceImageUrl: parsed.previewImageUrl && parsed.size < 1.5 * 1024 * 1024 ? parsed.previewImageUrl : undefined,
-          analyses: [],
-          createdAt: now,
-          updatedAt: now,
-        };
-        await saveDocument(doc);
-        setSelectedId(doc.id);
-        await logHistory({
-          module: 'documents',
-          title: doc.name,
-          targetId: doc.id,
-          action: 'Tải lên tài liệu',
-          summary: `Đã trích xuất ${extractedText.length.toLocaleString('vi-VN')} ký tự.`,
-        });
-        notify('success', `Đã nạp tài liệu "${file.name}".`);
       }
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Lỗi khi tải lên tài liệu.');
+      if (successCount > 0) {
+        notify(
+          'success',
+          successCount === 1
+            ? 'Đã nạp và trích xuất xong tài liệu.'
+            : `Đã nạp thành công ${successCount} tài liệu.`
+        );
+      }
     } finally {
+      uploadAbortRef.current = null;
       setUploading(false);
+    }
+  };
+
+  // Global Ctrl+V / Cmd+V image paste inside Document Studio
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const pastedImages = extractImagesFromClipboardData(e.clipboardData);
+      if (pastedImages.length === 0) return;
+      e.preventDefault();
+      if (uploading) {
+        notify('info', 'Đang xử lý tệp trước đó, vui lòng chờ giây lát.');
+        return;
+      }
+      void processIncomingFiles(pastedImages);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  });
+
+  const handlePasteImageClick = async () => {
+    if (uploading) return;
+    try {
+      const images = await readImagesFromNavigatorClipboard();
+      await processIncomingFiles(images);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const msg = err instanceof Error ? err.message : 'Không thể đọc ảnh từ clipboard.';
+      notify(code === 'CLIPBOARD_EMPTY' ? 'warning' : 'info', msg);
     }
   };
 
@@ -184,6 +260,8 @@ export const DocumentStudioView: React.FC = () => {
     setCheckedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const checkedDocs = documents.filter((d) => checkedIds.includes(d.id));
+
   const runAnalysis = async () => {
     if (!activeDoc) return;
     if (activeTask === 'qa' && !instruction.trim()) {
@@ -193,11 +271,28 @@ export const DocumentStudioView: React.FC = () => {
 
     const docsToAnalyze =
       activeTask === 'compare'
-        ? documents.filter((d) => checkedIds.includes(d.id))
-        : [activeDoc];
+        ? checkedDocs
+        : checkedDocs.length > 0
+          ? checkedDocs
+          : [activeDoc];
 
     if (activeTask === 'compare' && docsToAnalyze.length < 2) {
       notify('warning', 'Hãy đánh dấu ít nhất 2 tài liệu ở cột bên trái để so sánh.');
+      return;
+    }
+
+    const validDocs = docsToAnalyze
+      .map((d) => ({
+        name: d.name,
+        content: (d.extractedText || d.summary || '').trim(),
+      }))
+      .filter((d) => d.content.length > 0);
+
+    if (validDocs.length === 0) {
+      notify(
+        'warning',
+        'Tài liệu đang chọn chưa có văn bản trích xuất để tóm tắt. Hãy kiểm tra hoặc nhập bổ sung ở tab Văn bản nguồn.'
+      );
       return;
     }
 
@@ -205,7 +300,7 @@ export const DocumentStudioView: React.FC = () => {
     try {
       const res = await aiDocumentTask({
         task: activeTask,
-        documents: docsToAnalyze.map((d) => ({ name: d.name, content: d.extractedText })),
+        documents: validDocs.slice(0, 10),
         instruction: instruction.trim(),
         targetLanguage: targetLang,
       });
@@ -227,12 +322,17 @@ export const DocumentStudioView: React.FC = () => {
       setTab('analyses');
       await logHistory({
         module: 'documents',
-        title: activeDoc.name,
+        title: validDocs.length > 1 ? `Tổng hợp ${validDocs.length} tài liệu` : activeDoc.name,
         targetId: activeDoc.id,
         action: DOC_TASKS.find((t) => t.id === activeTask)?.label ?? 'Phân tích AI',
         summary: res.title,
       });
-      notify('success', 'Đã hoàn tất phân tích tài liệu.');
+      notify(
+        'success',
+        validDocs.length > 1
+          ? `Đã tổng hợp xong ${validDocs.length} tài liệu.`
+          : 'Đã hoàn tất phân tích tài liệu.'
+      );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Lỗi khi phân tích tài liệu.');
     } finally {
@@ -253,7 +353,7 @@ export const DocumentStudioView: React.FC = () => {
           onDrop={(e) => {
             e.preventDefault();
             setDragOver(false);
-            handleFiles(e.dataTransfer.files);
+            void processIncomingFiles(e.dataTransfer.files);
           }}
           className={`p-5 rounded-xl border border-dashed text-center transition-colors bg-white dark:bg-[#131720] ${
             dragOver
@@ -262,31 +362,48 @@ export const DocumentStudioView: React.FC = () => {
           }`}
         >
           {uploading ? (
-            <div className="flex flex-col items-center gap-2 py-2">
+            <div className="flex flex-col items-center gap-2.5 py-2">
               <Loader2 className="w-5 h-5 animate-spin text-[#2563EB] dark:text-[#4F7CFF]" />
-              <span className="text-xs text-slate-500">Đang trích xuất nội dung...</span>
+              <span className="text-xs text-slate-500">Đang chuẩn hóa & trích xuất nội dung...</span>
+              <button
+                type="button"
+                onClick={() => uploadAbortRef.current?.abort()}
+                className="px-3 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+              >
+                Hủy
+              </button>
             </div>
           ) : (
             <div className="space-y-2.5">
               <Upload className="w-5 h-5 mx-auto text-[#2563EB] dark:text-[#4F7CFF]" />
               <div className="text-sm font-medium text-[#0F172A] dark:text-[#F1F5F9]">
-                Kéo thả tệp nguồn vào đây
+                Kéo thả tệp hoặc Ctrl+V dán ảnh
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                PDF, DOCX, TXT, MD, CSV, PNG/JPEG (tối đa 12 MB)
+                PDF, DOCX, TXT, MD, CSV, PNG/JPG/WEBP/GIF
               </p>
-              <div className="flex items-center justify-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 <button
+                  type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#2563EB] dark:bg-[#4F7CFF] text-white hover:opacity-90"
+                  className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-medium bg-[#2563EB] dark:bg-[#4F7CFF] text-white hover:opacity-90 whitespace-nowrap"
                 >
                   Chọn tệp
                 </button>
                 <button
-                  onClick={() => setPasteOpen((v) => !v)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                  type="button"
+                  onClick={handlePasteImageClick}
+                  className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06] inline-flex items-center gap-1 whitespace-nowrap"
                 >
-                  <Plus className="w-3.5 h-3.5 inline -mt-0.5 mr-1" />
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  Dán ảnh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPasteOpen((v) => !v)}
+                  className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06] inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
                   Dán chữ
                 </button>
               </div>
@@ -296,10 +413,10 @@ export const DocumentStudioView: React.FC = () => {
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".pdf,.docx,.txt,.md,.csv,.json,image/png,image/jpeg,image/webp,image/gif"
+            accept=".pdf,.docx,.txt,.md,.csv,.json,image/*"
             className="hidden"
             onChange={(e) => {
-              handleFiles(e.target.files);
+              void processIncomingFiles(e.target.files);
               e.target.value = '';
             }}
           />
@@ -463,7 +580,9 @@ export const DocumentStudioView: React.FC = () => {
                   </button>
                   <button
                     onClick={async () => {
-                      await removeDocument(activeDoc.id);
+                      const deletedId = activeDoc.id;
+                      await removeDocument(deletedId);
+                      setCheckedIds((prev) => prev.filter((id) => id !== deletedId));
                       setSelectedId(null);
                       notify('info', 'Đã xóa tài liệu.');
                     }}
@@ -475,10 +594,22 @@ export const DocumentStudioView: React.FC = () => {
                 </div>
               </div>
 
-              {activeDoc.summary && (
-                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {activeDoc.summary}
-                </p>
+              {(activeDoc.summary || activeDoc.sourceImageUrl) && (
+                <div className="flex flex-col sm:flex-row sm:items-start gap-3">
+                  {activeDoc.sourceImageUrl && (
+                    <img
+                      src={activeDoc.sourceImageUrl}
+                      alt={activeDoc.name}
+                      referrerPolicy="no-referrer"
+                      className="w-24 h-20 rounded-lg border border-slate-200 dark:border-white/10 object-cover shrink-0 bg-slate-50 dark:bg-[#0C0F14]"
+                    />
+                  )}
+                  {activeDoc.summary && (
+                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed flex-1">
+                      {activeDoc.summary}
+                    </p>
+                  )}
+                </div>
               )}
 
               {activeDoc.citations && activeDoc.citations.length > 0 && (
@@ -560,6 +691,20 @@ export const DocumentStudioView: React.FC = () => {
 
             {/* AI Task Runner */}
             <div className="p-5 rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/[0.08] space-y-4">
+              {checkedDocs.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#2563EB]/8 dark:bg-[#4F7CFF]/12 text-xs text-[#2563EB] dark:text-[#7DA0FF]">
+                  <span>
+                    Đang tích chọn {checkedDocs.length} tài liệu để tổng hợp / phân tích cùng lúc
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCheckedIds([])}
+                    className="underline hover:opacity-80 whitespace-nowrap"
+                  >
+                    Bỏ chọn
+                  </button>
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {DOC_TASKS.map((t) => (
                   <button
