@@ -362,7 +362,7 @@ export const DocumentStudioView: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06] max-h-[55vh] overflow-y-auto">
+            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06] max-h-[32vh] lg:max-h-[55vh] overflow-y-auto">
               {documents.map((doc) => {
                 const isSelected = activeDoc?.id === doc.id;
                 const isChecked = checkedIds.includes(doc.id);

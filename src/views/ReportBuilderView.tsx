@@ -414,7 +414,7 @@ export const ReportBuilderView: React.FC = () => {
       {mode === 'view' && activeReport && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* TOC sidebar */}
-          <aside className="lg:col-span-3 p-4 rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/[0.08] sticky top-20 space-y-3 no-print">
+          <aside className="lg:col-span-3 p-4 rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/[0.08] lg:sticky lg:top-20 space-y-3 no-print">
             <div className="text-xs font-semibold text-[#0F172A] dark:text-[#F1F5F9]">Mục lục</div>
             <nav className="space-y-1.5 text-xs">
               <a

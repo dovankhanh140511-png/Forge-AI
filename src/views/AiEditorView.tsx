@@ -247,7 +247,7 @@ export const AiEditorView: React.FC = () => {
             Mới
           </button>
         </div>
-        <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06] max-h-[60vh] overflow-y-auto">
+        <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06] max-h-[32vh] lg:max-h-[60vh] overflow-y-auto">
           {editorDrafts.length === 0 ? (
             <div className="p-5 text-xs text-slate-500 text-center">
               Các bản thảo của bạn sẽ tự động lưu tại đây.

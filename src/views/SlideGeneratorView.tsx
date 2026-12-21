@@ -617,13 +617,13 @@ export const SlideGeneratorView: React.FC = () => {
       {/* EDIT MODE */}
       {mode === 'edit' && activeDeck && activeSlide && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start no-print">
-          {/* Thumbnail rail */}
-          <aside className="xl:col-span-2 space-y-2 max-h-[75vh] overflow-y-auto pr-1">
+          {/* Thumbnail rail: horizontal swipe strip on mobile/tablet, vertical column on desktop */}
+          <aside className="xl:col-span-2 flex xl:flex-col gap-2.5 overflow-x-auto xl:overflow-x-visible xl:overflow-y-auto xl:max-h-[75vh] pb-2 xl:pb-0 xl:pr-1 -mx-1 px-1">
             {activeDeck.slides.map((s, idx) => (
               <div
                 key={s.id}
                 onClick={() => setActiveSlideIdx(idx)}
-                className={`group cursor-pointer rounded-lg p-1.5 border transition-colors bg-white dark:bg-[#131720] ${
+                className={`group cursor-pointer rounded-lg p-1.5 border transition-colors bg-white dark:bg-[#131720] shrink-0 w-36 sm:w-44 xl:w-full ${
                   idx === activeSlideIdx
                     ? 'border-[#2563EB] dark:border-[#4F7CFF]'
                     : 'border-slate-200 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/20'
@@ -642,14 +642,14 @@ export const SlideGeneratorView: React.FC = () => {
                 </div>
                 <div className="flex items-center justify-between mt-1.5 px-0.5 text-[11px] text-slate-500">
                   <span className="font-mono tabular-nums">{idx + 1}</span>
-                  <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center gap-0.5 opacity-100 xl:opacity-0 xl:group-hover:opacity-100 transition-opacity">
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
                         moveSlide(idx, -1);
                       }}
                       title="Lên"
-                      className="p-0.5 hover:text-[#2563EB]"
+                      className="p-1 xl:p-0.5 hover:text-[#2563EB]"
                     >
                       <ArrowUp className="w-3 h-3" />
                     </button>
@@ -659,7 +659,7 @@ export const SlideGeneratorView: React.FC = () => {
                         moveSlide(idx, 1);
                       }}
                       title="Xuống"
-                      className="p-0.5 hover:text-[#2563EB]"
+                      className="p-1 xl:p-0.5 hover:text-[#2563EB]"
                     >
                       <ArrowDown className="w-3 h-3" />
                     </button>
@@ -669,7 +669,7 @@ export const SlideGeneratorView: React.FC = () => {
                         duplicateSlide(idx);
                       }}
                       title="Nhân bản"
-                      className="p-0.5 hover:text-[#2563EB]"
+                      className="p-1 xl:p-0.5 hover:text-[#2563EB]"
                     >
                       <Copy className="w-3 h-3" />
                     </button>
@@ -679,7 +679,7 @@ export const SlideGeneratorView: React.FC = () => {
                         deleteSlide(idx);
                       }}
                       title="Xóa"
-                      className="p-0.5 hover:text-rose-500"
+                      className="p-1 xl:p-0.5 hover:text-rose-500"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -689,7 +689,7 @@ export const SlideGeneratorView: React.FC = () => {
             ))}
             <button
               onClick={addSlide}
-              className="w-full py-2.5 rounded-lg border border-dashed border-slate-300 dark:border-white/20 text-xs font-medium text-slate-600 dark:text-slate-300 hover:border-[#2563EB] flex items-center justify-center gap-1.5"
+              className="shrink-0 w-28 xl:w-full py-2.5 rounded-lg border border-dashed border-slate-300 dark:border-white/20 text-xs font-medium text-slate-600 dark:text-slate-300 hover:border-[#2563EB] flex items-center justify-center gap-1.5 min-h-[44px]"
             >
               <Plus className="w-3.5 h-3.5" />
               Thêm slide

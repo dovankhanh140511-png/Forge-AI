@@ -112,7 +112,7 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4 py-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2 border-t border-slate-200/70 dark:border-white/[0.06]">
           <div>
             <div className="text-sm font-medium">Ngôn ngữ nội dung AI mặc định</div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -122,14 +122,14 @@ export const SettingsView: React.FC = () => {
           <select
             value={prefs.defaultLanguage}
             onChange={(e) => updatePrefs({ defaultLanguage: e.target.value as 'vi' | 'en' })}
-            className="h-9 px-3 rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/10 text-sm"
+            className="w-full sm:w-auto h-10 sm:h-9 px-3 rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/10 text-sm shrink-0"
           >
             <option value="vi">Tiếng Việt</option>
             <option value="en">English</option>
           </select>
         </div>
 
-        <div className="flex items-center justify-between gap-4 py-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2 border-t border-slate-200/70 dark:border-white/[0.06]">
           <div>
             <div className="text-sm font-medium">Giọng văn mặc định</div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -139,7 +139,7 @@ export const SettingsView: React.FC = () => {
           <input
             value={prefs.defaultTone}
             onChange={(e) => updatePrefs({ defaultTone: e.target.value })}
-            className="w-56 h-9 px-3 rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/10 text-sm"
+            className="w-full sm:w-56 h-10 sm:h-9 px-3 rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/10 text-sm shrink-0"
           />
         </div>
       </section>

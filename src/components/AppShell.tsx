@@ -5,8 +5,11 @@ import {
   FolderOpen,
   GraduationCap,
   LayoutDashboard,
+  LayoutGrid,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenLine,
   Presentation,
   ScrollText,
@@ -24,6 +27,7 @@ interface NavGroup {
   items: Array<{
     id: ModuleId;
     label: string;
+    shortLabel: string;
     icon: React.ComponentType<{ className?: string }>;
   }>;
 }
@@ -31,27 +35,40 @@ interface NavGroup {
 const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Tổng quan',
-    items: [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }],
+    items: [{ id: 'dashboard', label: 'Dashboard', shortLabel: 'Tổng quan', icon: LayoutDashboard }],
   },
   {
     label: 'Không gian sáng tạo',
     items: [
-      { id: 'documents', label: 'Document Studio', icon: FileText },
-      { id: 'slides', label: 'Slide Generator', icon: Presentation },
-      { id: 'reports', label: 'Report Builder', icon: ScrollText },
-      { id: 'quizzes', label: 'Quiz Maker', icon: GraduationCap },
-      { id: 'content', label: 'Content Studio', icon: Sparkles },
-      { id: 'editor', label: 'AI Editor', icon: PenLine },
+      { id: 'documents', label: 'Document Studio', shortLabel: 'Tài liệu', icon: FileText },
+      { id: 'slides', label: 'Slide Generator', shortLabel: 'Slide', icon: Presentation },
+      { id: 'reports', label: 'Report Builder', shortLabel: 'Báo cáo', icon: ScrollText },
+      { id: 'quizzes', label: 'Quiz Maker', shortLabel: 'Quiz', icon: GraduationCap },
+      { id: 'content', label: 'Content Studio', shortLabel: 'Nội dung', icon: Sparkles },
+      { id: 'editor', label: 'AI Editor', shortLabel: 'Editor', icon: PenLine },
     ],
   },
   {
     label: 'Thư viện & hệ thống',
     items: [
-      { id: 'projects', label: 'My Projects', icon: FolderKanban },
-      { id: 'files', label: 'File Manager', icon: FolderOpen },
-      { id: 'settings', label: 'Settings', icon: Settings },
+      { id: 'projects', label: 'My Projects', shortLabel: 'Dự án', icon: FolderKanban },
+      { id: 'files', label: 'File Manager', shortLabel: 'Tệp tin', icon: FolderOpen },
+      { id: 'settings', label: 'Settings', shortLabel: 'Cài đặt', icon: Settings },
     ],
   },
+];
+
+const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+
+const MOBILE_PRIMARY_TABS: Array<{
+  id: ModuleId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
+  { id: 'documents', label: 'Tài liệu', icon: FileText },
+  { id: 'slides', label: 'Slide', icon: Presentation },
+  { id: 'editor', label: 'Editor', icon: PenLine },
 ];
 
 export const MODULE_TITLES: Record<ModuleId, { name: string; subtitle: string }> = {
@@ -70,34 +87,49 @@ export const MODULE_TITLES: Record<ModuleId, { name: string; subtitle: string }>
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { activeModule, setActiveModule, prefs, toggleTheme, setSearchOpen, projects, documents } =
     useWorkspace();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
 
   const meta = MODULE_TITLES[activeModule];
+  const isMobileOtherActive = !MOBILE_PRIMARY_TABS.some((t) => t.id === activeModule);
 
   const handleNav = (id: ModuleId) => {
     setActiveModule(id);
-    setMobileOpen(false);
+    setDrawerOpen(false);
+    setMoreSheetOpen(false);
   };
 
-  const sidebarContent = (
+  const renderExpandedSidebar = (isDrawer = false) => (
     <div className="flex flex-col h-full bg-white dark:bg-[#131720] border-r border-slate-200 dark:border-white/[0.08]">
-      <div className="flex items-center justify-between h-16 px-5 border-b border-slate-200 dark:border-white/[0.08] shrink-0">
+      <div className="flex items-center justify-between h-14 lg:h-16 px-4 border-b border-slate-200 dark:border-white/[0.08] shrink-0">
         <button
           onClick={() => handleNav('dashboard')}
           className="font-display text-lg font-bold tracking-tight text-[#0F172A] dark:text-[#F1F5F9] whitespace-nowrap shrink-0"
         >
           FORGE AI
         </button>
-        <button
-          onClick={() => setMobileOpen(false)}
-          className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
-          aria-label="Đóng menu"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        {isDrawer ? (
+          <button
+            onClick={() => setDrawerOpen(false)}
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+            aria-label="Đóng menu"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        ) : (
+          <button
+            onClick={() => setDesktopCollapsed(true)}
+            className="hidden lg:flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+            title="Thu gọn sidebar"
+            aria-label="Thu gọn sidebar"
+          >
+            <PanelLeftClose className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
             <div className="px-3 mb-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -111,7 +143,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   <button
                     key={item.id}
                     onClick={() => handleNav(item.id)}
-                    className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                    className={`w-full min-h-[40px] flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
                       active
                         ? 'bg-[#2563EB]/10 dark:bg-[#4F7CFF]/15 text-[#2563EB] dark:text-[#7DA0FF]'
                         : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05] hover:text-[#0F172A] dark:hover:text-[#F1F5F9]'
@@ -143,38 +175,84 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     </div>
   );
 
+  const renderIconRail = (showExpandButton: boolean) => (
+    <div className="flex flex-col items-center h-full bg-white dark:bg-[#131720] border-r border-slate-200 dark:border-white/[0.08] py-3 gap-2">
+      <button
+        onClick={() => (showExpandButton ? setDesktopCollapsed(false) : setDrawerOpen(true))}
+        className="w-11 h-11 flex items-center justify-center rounded-xl font-display text-sm font-bold text-[#0F172A] dark:text-[#F1F5F9] hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors shrink-0"
+        title={showExpandButton ? 'Mở rộng sidebar' : 'Mở danh sách module'}
+        aria-label={showExpandButton ? 'Mở rộng sidebar' : 'Mở danh sách module'}
+      >
+        {showExpandButton ? <PanelLeftOpen className="w-4 h-4" /> : <Menu className="w-5 h-5" />}
+      </button>
+
+      <div className="w-8 h-px bg-slate-200 dark:bg-white/[0.08] my-1" />
+
+      <nav className="flex-1 overflow-y-auto flex flex-col items-center gap-1 w-full px-2">
+        {ALL_NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = activeModule === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => handleNav(item.id)}
+              title={item.label}
+              aria-label={item.label}
+              className={`w-11 h-11 flex items-center justify-center rounded-xl transition-colors shrink-0 ${
+                active
+                  ? 'bg-[#2563EB]/12 dark:bg-[#4F7CFF]/18 text-[#2563EB] dark:text-[#7DA0FF]'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+              }`}
+            >
+              <Icon className="w-[18px] h-[18px]" />
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-[#0C0F14] text-[#0F172A] dark:text-[#F1F5F9]">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[248px] shrink-0 sticky top-0 h-screen no-print">
-        {sidebarContent}
+      {/* Desktop Sidebar (full or collapsible icon rail on >= 1024px) */}
+      <aside
+        className={`hidden lg:block shrink-0 sticky top-0 h-screen no-print ${
+          desktopCollapsed ? 'w-[72px]' : 'w-[248px]'
+        }`}
+      >
+        {desktopCollapsed ? renderIconRail(true) : renderExpandedSidebar(false)}
       </aside>
 
-      {/* Mobile Drawer */}
-      {mobileOpen && (
+      {/* Tablet Icon Rail (768px - 1023px) */}
+      <aside className="hidden md:block lg:hidden w-[72px] shrink-0 sticky top-0 h-screen no-print">
+        {renderIconRail(false)}
+      </aside>
+
+      {/* Expandable Drawer (Tablet menu button or fallback) */}
+      {drawerOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden bg-black/50 no-print"
-          onClick={() => setMobileOpen(false)}
+          className="fixed inset-0 z-50 lg:hidden bg-black/50 backdrop-blur-[1px] no-print"
+          onClick={() => setDrawerOpen(false)}
         >
-          <aside className="w-[260px] h-full" onClick={(e) => e.stopPropagation()}>
-            {sidebarContent}
+          <aside className="w-[272px] max-w-[85vw] h-full" onClick={(e) => e.stopPropagation()}>
+            {renderExpandedSidebar(true)}
           </aside>
         </div>
       )}
 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 flex items-center justify-between gap-4 bg-[#F8FAFC]/90 dark:bg-[#0C0F14]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/[0.08] no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 h-14 lg:h-16 px-3.5 sm:px-6 flex items-center justify-between gap-3 bg-[#F8FAFC]/90 dark:bg-[#0C0F14]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/[0.08] no-print">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
-              onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
+              onClick={() => setDrawerOpen(true)}
+              className="md:hidden min-w-[40px] min-h-[40px] -ml-1 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
               aria-label="Mở menu"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-sm font-medium text-[#0F172A] dark:text-[#F1F5F9] truncate">
+              <div className="flex items-center gap-2 text-sm sm:text-[15px] font-semibold text-[#0F172A] dark:text-[#F1F5F9] truncate">
                 <span className="truncate">{meta.name}</span>
               </div>
               <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 truncate">
@@ -186,26 +264,111 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setSearchOpen(true)}
-              className="flex items-center gap-2 h-9 px-3 rounded-lg bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/10 text-xs text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-[#F1F5F9] transition-colors whitespace-nowrap shrink-0"
+              aria-label="Tìm nhanh"
+              className="flex items-center justify-center gap-2 h-10 md:h-9 min-w-[40px] md:min-w-0 px-2.5 md:px-3 rounded-lg bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/10 text-xs text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-[#F1F5F9] transition-colors whitespace-nowrap shrink-0"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-4 h-4 md:w-3.5 md:h-3.5" />
               <span className="hidden sm:inline">Tìm nhanh</span>
-              <span className="hidden md:inline font-mono text-[10px] text-slate-400">⌘K</span>
+              <span className="hidden lg:inline font-mono text-[10px] text-slate-400">⌘K</span>
             </button>
 
             <button
               onClick={toggleTheme}
               aria-label={prefs.theme === 'dark' ? 'Chuyển sang Light Mode' : 'Chuyển sang Dark Mode'}
               title={prefs.theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-              className="flex items-center justify-center w-9 h-9 rounded-lg bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#F1F5F9] transition-colors shrink-0"
+              className="flex items-center justify-center w-10 h-10 md:w-9 md:h-9 rounded-lg bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#F1F5F9] transition-colors shrink-0"
             >
               {prefs.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
         </header>
 
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="flex-1 min-w-0 p-3.5 sm:p-5 lg:p-8 pb-24 md:pb-6 lg:pb-8">{children}</main>
       </div>
+
+      {/* Mobile Bottom Tab Bar (< 768px) — compact 60px + safe area */}
+      <nav
+        aria-label="Điều hướng chính trên di động"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#131720]/95 backdrop-blur-md border-t border-slate-200 dark:border-white/[0.08] pb-safe no-print"
+      >
+        <div className="grid grid-cols-5 h-[60px]">
+          {MOBILE_PRIMARY_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeModule === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => handleNav(tab.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[10px] font-medium transition-colors ${
+                  active
+                    ? 'text-[#2563EB] dark:text-[#7DA0FF]'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Icon className="w-[19px] h-[19px]" />
+                <span className="truncate max-w-full px-1">{tab.label}</span>
+              </button>
+            );
+          })}
+
+          <button
+            onClick={() => setMoreSheetOpen(true)}
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[10px] font-medium transition-colors ${
+              isMobileOtherActive || moreSheetOpen
+                ? 'text-[#2563EB] dark:text-[#7DA0FF]'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <LayoutGrid className="w-[19px] h-[19px]" />
+            <span>Thêm</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile Bottom Sheet for all modules */}
+      {moreSheetOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 bg-black/55 backdrop-blur-[1px] flex items-end no-print"
+          onClick={() => setMoreSheetOpen(false)}
+        >
+          <div
+            className="w-full max-h-[82dvh] overflow-y-auto rounded-t-2xl bg-white dark:bg-[#131720] border-t border-slate-200 dark:border-white/10 p-4 pb-8 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-auto" />
+            <div className="flex items-center justify-between px-1">
+              <span className="font-display text-base font-semibold">Tất cả công cụ FORGE AI</span>
+              <button
+                onClick={() => setMoreSheetOpen(false)}
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-400"
+                aria-label="Đóng"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {ALL_NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeModule === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => handleNav(item.id)}
+                    className={`flex items-center gap-2.5 min-h-[48px] px-3.5 rounded-xl border text-left text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-[#2563EB] dark:border-[#4F7CFF] bg-[#2563EB]/10 dark:bg-[#4F7CFF]/15 text-[#2563EB] dark:text-[#7DA0FF]'
+                        : 'border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#0C0F14] text-[#0F172A] dark:text-[#E2E8F0]'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
