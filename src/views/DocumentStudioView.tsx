@@ -10,17 +10,21 @@ import {
   Plus,
   Presentation,
   ScrollText,
+  Send,
   Square,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { useEcosystem } from '../context/EcosystemContext';
 import { DocumentAnalysis, ForgeDocument } from '../types/forge';
 import { formatBytes, parseUploadedFile } from '../lib/fileParser';
 import { aiDocumentTask, aiExtractDocument } from '../lib/aiClient';
 import { uid } from '../lib/storage';
 import { exportTextFile } from '../lib/exporters';
+import { buildDocumentPayload } from '../lib/ecosystem';
 import { MarkdownView } from '../components/MarkdownView';
+import { CitationsBlock } from '../components/CitationsBlock';
 
 type DocTaskId = 'summarize' | 'rewrite' | 'translate' | 'structure' | 'extract_data' | 'qa' | 'compare';
 
@@ -48,6 +52,7 @@ export const DocumentStudioView: React.FC = () => {
     consumeHandoff,
     loadSampleWorkspace,
   } = useWorkspace();
+  const { openSendModal } = useEcosystem();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(documents[0]?.id ?? null);
@@ -476,6 +481,10 @@ export const DocumentStudioView: React.FC = () => {
                 </p>
               )}
 
+              {activeDoc.citations && activeDoc.citations.length > 0 && (
+                <CitationsBlock citations={activeDoc.citations} compact />
+              )}
+
               {/* Direct handoff actions */}
               <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-200/70 dark:border-white/[0.06]">
                 <span className="text-xs text-slate-500 dark:text-slate-400 mr-1">
@@ -487,6 +496,8 @@ export const DocumentStudioView: React.FC = () => {
                       target: 'slides',
                       documentIds: [activeDoc.id],
                       initialTitle: activeDoc.name.replace(/\.[^.]+$/, ''),
+                      citations: activeDoc.citations,
+                      sourcePacketId: activeDoc.sourcePacketId,
                     })
                   }
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-white/[0.06] hover:bg-[#2563EB] hover:text-white transition-colors"
@@ -500,6 +511,8 @@ export const DocumentStudioView: React.FC = () => {
                       target: 'reports',
                       documentIds: [activeDoc.id],
                       initialTitle: activeDoc.name.replace(/\.[^.]+$/, ''),
+                      citations: activeDoc.citations,
+                      sourcePacketId: activeDoc.sourcePacketId,
                     })
                   }
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-white/[0.06] hover:bg-[#2563EB] hover:text-white transition-colors"
@@ -513,6 +526,8 @@ export const DocumentStudioView: React.FC = () => {
                       target: 'quizzes',
                       documentIds: [activeDoc.id],
                       initialTitle: activeDoc.name.replace(/\.[^.]+$/, ''),
+                      citations: activeDoc.citations,
+                      sourcePacketId: activeDoc.sourcePacketId,
                     })
                   }
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-white/[0.06] hover:bg-[#2563EB] hover:text-white transition-colors"
@@ -532,6 +547,13 @@ export const DocumentStudioView: React.FC = () => {
                 >
                   <PenLine className="w-3.5 h-3.5" />
                   AI Editor
+                </button>
+                <button
+                  onClick={() => openSendModal(buildDocumentPayload(activeDoc))}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[#2563EB]/40 dark:border-[#4F7CFF]/40 text-[#2563EB] dark:text-[#7DA0FF] bg-[#2563EB]/5 dark:bg-[#4F7CFF]/10 hover:bg-[#2563EB]/10 transition-colors ml-auto whitespace-nowrap"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Gửi về NEXUS AI
                 </button>
               </div>
             </div>

@@ -1,0 +1,138 @@
+rules_version = '2';
+
+// REFERENCE RULESET FOR FORGE AI ECOSYSTEM COLLECTIONS
+// IMPORTANT: Because database "ai-studio-nexusaiintellige-5c12c5e9-647c-4206-9757-a504567b585c"
+// is shared with NEXUS AI, DO NOT overwrite live rules blindly. Review and merge these
+// /users/{uid}/shared_packets, /users/{uid}/audit_logs, and /users/{uid}/consents blocks
+// with your existing NEXUS AI rules before deploying.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(uid) {
+      return isSignedIn()
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidApp(app) {
+      return app is string && (app == 'nexus' || app == 'forge');
+    }
+
+    function isValidStatus(status) {
+      return status is string && (status == 'pending' || status == 'accepted' || status == 'rejected');
+    }
+
+    function isValidHint(hint) {
+      return hint is string && (hint == 'report' || hint == 'slides' || hint == 'quiz' || hint == 'study_guide');
+    }
+
+    function isValidCitations(listVal) {
+      return listVal is list
+        && listVal.size() <= 50
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    function isValidSharedPacket(data, uid) {
+      return data.keys().hasAll(['ownerId', 'sourceApp', 'targetApp', 'status', 'title', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'sourceApp', 'targetApp', 'status', 'title',
+          'summary', 'content', 'forgeOutputHint', 'artifactType', 'citations', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == uid
+        && isValidApp(data.sourceApp)
+        && isValidApp(data.targetApp)
+        && data.targetApp != 'athletix'
+        && isValidStatus(data.status)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 2000))
+        && (!('content' in data) || (data.content is string && data.content.size() <= 250000))
+        && (!('forgeOutputHint' in data) || isValidHint(data.forgeOutputHint))
+        && (!('artifactType' in data) || (data.artifactType is string && data.artifactType.size() <= 64))
+        && (!('citations' in data) || isValidCitations(data.citations))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data, uid) {
+      return data.keys().hasAll(['ownerId', 'action', 'packetId', 'sourceApp', 'targetApp', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'action', 'packetId', 'sourceApp', 'targetApp', 'detail', 'createdAt'])
+        && data.ownerId is string && data.ownerId == uid
+        && data.action is string && (data.action == 'packet_accepted' || data.action == 'packet_rejected' || data.action == 'packet_sent')
+        && isValidId(data.packetId)
+        && isValidApp(data.sourceApp)
+        && isValidApp(data.targetApp)
+        && (!('detail' in data) || (data.detail is string && data.detail.size() <= 500))
+        && data.createdAt == request.time;
+    }
+
+    function isValidConsent(data, uid) {
+      return data.keys().hasAll(['ownerId', 'enabled', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'enabled', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == uid
+        && data.enabled is bool
+        && data.updatedAt == request.time;
+    }
+
+    match /users/{uid}/shared_packets/{packetId} {
+      allow get: if isSignedIn() && request.auth.uid == uid && isValidId(packetId) && resource.data.ownerId == uid;
+      allow list: if isSignedIn() && request.auth.uid == uid && resource.data.ownerId == uid;
+
+      allow create: if isVerifiedOwner(uid)
+        && isValidId(packetId)
+        && isValidSharedPacket(incoming(), uid)
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && (
+          (incoming().sourceApp == 'forge'
+            && incoming().targetApp == 'nexus'
+            && get(/databases/$(database)/documents/users/$(uid)/consents/forge_to_nexus).data.enabled == true)
+          || (incoming().sourceApp == 'nexus' && incoming().targetApp == 'forge')
+        );
+
+      allow update: if isVerifiedOwner(uid)
+        && isValidId(packetId)
+        && isValidSharedPacket(incoming(), uid)
+        && existing().ownerId == uid
+        && existing().status == 'pending'
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (incoming().status == 'accepted' || incoming().status == 'rejected')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if false;
+    }
+
+    match /users/{uid}/audit_logs/{logId} {
+      allow get: if isSignedIn() && request.auth.uid == uid && isValidId(logId) && resource.data.ownerId == uid;
+      allow list: if isSignedIn() && request.auth.uid == uid && resource.data.ownerId == uid;
+      allow create: if isVerifiedOwner(uid) && isValidId(logId) && isValidAuditLog(incoming(), uid);
+      allow update, delete: if false;
+    }
+
+    match /users/{uid}/consents/{consentId} {
+      allow get: if isSignedIn() && request.auth.uid == uid && isValidId(consentId);
+      allow list: if false;
+      allow create, update: if isVerifiedOwner(uid) && isValidId(consentId) && isValidConsent(incoming(), uid);
+      allow delete: if false;
+    }
+  }
+}

@@ -12,11 +12,14 @@ import {
   Maximize2,
   Plus,
   Printer,
+  Send,
   Trash2,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { useEcosystem } from '../context/EcosystemContext';
 import {
+  Citation,
   Presentation,
   SlideItem,
   SlideLayout,
@@ -27,7 +30,13 @@ import { aiSlideDeck, aiSlideOutline } from '../lib/aiClient';
 import { SLIDE_THEMES, getSlideTheme } from '../lib/themes';
 import { uid } from '../lib/storage';
 import { exportPresentationHtml, exportPresentationPptx } from '../lib/exporters';
+import {
+  buildPresentationPayload,
+  collectCitations,
+  formatCitationsForPrompt,
+} from '../lib/ecosystem';
 import { SlideCanvas } from '../components/SlideCanvas';
+import { CitationsBlock } from '../components/CitationsBlock';
 import { readFileAsDataUrl } from '../lib/fileParser';
 
 const LAYOUT_OPTIONS: Array<{ id: SlideLayout; label: string }> = [
@@ -53,6 +62,7 @@ export const SlideGeneratorView: React.FC = () => {
     handoff,
     consumeHandoff,
   } = useWorkspace();
+  const { openSendModal } = useEcosystem();
 
   const imgInputRef = useRef<HTMLInputElement>(null);
 
@@ -65,6 +75,8 @@ export const SlideGeneratorView: React.FC = () => {
   // Generator form state
   const [topic, setTopic] = useState('');
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+  const [pendingCitations, setPendingCitations] = useState<Citation[]>([]);
+  const [pendingPacketId, setPendingPacketId] = useState<string | undefined>(undefined);
   const [slideCount, setSlideCount] = useState(7);
   const [audience, setAudience] = useState('Chuyên viên / Nhà quản lý');
   const [style, setStyle] = useState('Hiện đại, tối giản, giàu cấu trúc');
@@ -87,6 +99,8 @@ export const SlideGeneratorView: React.FC = () => {
     if (handoff && handoff.target === 'slides') {
       if (handoff.initialTitle) setTopic(handoff.initialTitle);
       if (handoff.documentIds?.length) setSelectedDocIds(handoff.documentIds);
+      setPendingCitations(handoff.citations ?? []);
+      setPendingPacketId(handoff.sourcePacketId);
       setMode('create');
       consumeHandoff();
     }
@@ -109,11 +123,13 @@ export const SlideGeneratorView: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [fullscreen, activeDeck]);
 
+  const getMergedCitations = () => collectCitations(pendingCitations, documents, selectedDocIds);
+
   const getSourceText = () =>
     documents
       .filter((d) => selectedDocIds.includes(d.id))
       .map((d) => `--- ${d.name} ---\n${d.extractedText}`)
-      .join('\n\n');
+      .join('\n\n') + formatCitationsForPrompt(getMergedCitations());
 
   const handleGenerateOutline = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,11 +184,15 @@ export const SlideGeneratorView: React.FC = () => {
         accentColor: prefs.theme === 'dark' ? '#4F7CFF' : '#2563EB',
         fontSizeScale: 1,
         sourceDocumentIds: selectedDocIds,
+        citations: getMergedCitations(),
+        sourcePacketId: pendingPacketId,
         slides: res.slides.map((s) => ({ ...s, id: uid('sl') })),
         createdAt: now,
         updatedAt: now,
       };
       await savePresentation(deck);
+      setPendingCitations([]);
+      setPendingPacketId(undefined);
       setActiveDeckId(deck.id);
       setActiveSlideIdx(0);
       setMode('edit');
@@ -372,6 +392,13 @@ export const SlideGeneratorView: React.FC = () => {
               PDF
             </button>
             <button
+              onClick={() => openSendModal(buildPresentationPayload(activeDeck))}
+              className="h-9 px-3 rounded-lg text-xs font-medium border border-[#2563EB]/40 dark:border-[#4F7CFF]/40 text-[#2563EB] dark:text-[#7DA0FF] bg-[#2563EB]/5 dark:bg-[#4F7CFF]/10 hover:bg-[#2563EB]/10 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Gửi về NEXUS AI
+            </button>
+            <button
               onClick={handleExportPptx}
               disabled={exportingPptx}
               className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[#2563EB] dark:bg-[#4F7CFF] text-white hover:opacity-90 flex items-center gap-1.5 disabled:opacity-60"
@@ -489,6 +516,14 @@ export const SlideGeneratorView: React.FC = () => {
                 })}
               </div>
             </div>
+          )}
+
+          {getMergedCitations().length > 0 && (
+            <CitationsBlock
+              citations={getMergedCitations()}
+              title="Trích dẫn gốc sẽ được bảo toàn trong bộ slide"
+              compact
+            />
           )}
 
           <div className="flex justify-end pt-2">
@@ -725,6 +760,8 @@ export const SlideGeneratorView: React.FC = () => {
                 className="w-full p-3 rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/10 text-sm focus:outline-none focus:border-[#2563EB]"
               />
             </div>
+
+            <CitationsBlock citations={activeDeck.citations} compact />
           </div>
 
           {/* Right inspector */}

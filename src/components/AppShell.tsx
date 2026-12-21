@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
+  ExternalLink,
   FileText,
   FolderKanban,
   FolderOpen,
   GraduationCap,
+  Inbox,
   LayoutDashboard,
   LayoutGrid,
   Menu,
@@ -20,6 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { useEcosystem } from '../context/EcosystemContext';
+import { sanitizeSafeHttpUrl } from '../lib/ecosystem';
 import { ModuleId } from '../types/forge';
 
 interface NavGroup {
@@ -51,6 +56,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Thư viện & hệ thống',
     items: [
+      { id: 'ecosystem', label: 'Ecosystem', shortLabel: 'Ecosystem', icon: Inbox },
       { id: 'projects', label: 'My Projects', shortLabel: 'Dự án', icon: FolderKanban },
       { id: 'files', label: 'File Manager', shortLabel: 'Tệp tin', icon: FolderOpen },
       { id: 'settings', label: 'Settings', shortLabel: 'Cài đặt', icon: Settings },
@@ -81,18 +87,35 @@ export const MODULE_TITLES: Record<ModuleId, { name: string; subtitle: string }>
   editor: { name: 'AI Editor', subtitle: 'Biên tập theo vùng chọn, Undo/Redo & lịch sử phiên bản' },
   projects: { name: 'My Projects', subtitle: 'Tổ chức dự án, gắn tag & nhóm tài liệu theo chủ đề' },
   files: { name: 'File Manager', subtitle: 'Quản lý toàn bộ tài liệu gốc và sản phẩm đã xuất bản' },
-  settings: { name: 'Settings', subtitle: 'Giao diện, ngôn ngữ đầu ra mặc định & sao lưu cục bộ' },
+  ecosystem: { name: 'Ecosystem', subtitle: 'Hộp thư gói tin chia sẻ NEXUS AI ↔ FORGE AI & nhật ký kiểm tra' },
+  settings: { name: 'Settings', subtitle: 'Giao diện, quyền hệ sinh thái & sao lưu cục bộ' },
 };
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { activeModule, setActiveModule, prefs, toggleTheme, setSearchOpen, projects, documents } =
+  const { activeModule, setActiveModule, prefs, toggleTheme, setSearchOpen, projects, documents, notify } =
     useWorkspace();
+  const { pendingPackets } = useEcosystem();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const switcherRef = useRef<HTMLDivElement>(null);
 
   const meta = MODULE_TITLES[activeModule];
   const isMobileOtherActive = !MOBILE_PRIMARY_TABS.some((t) => t.id === activeModule);
+  const safeNexusUrl = sanitizeSafeHttpUrl(prefs.nexusUrl);
+  const pendingCount = pendingPackets.length;
+
+  useEffect(() => {
+    if (!switcherOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+        setSwitcherOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onOutside);
+    return () => window.removeEventListener('mousedown', onOutside);
+  }, [switcherOpen]);
 
   const handleNav = (id: ModuleId) => {
     setActiveModule(id);
@@ -150,7 +173,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate flex-1 text-left">{item.label}</span>
+                    {item.id === 'ecosystem' && pendingCount > 0 && (
+                      <span className="font-mono text-[11px] font-semibold tabular-nums text-[#2563EB] dark:text-[#7DA0FF]">
+                        {pendingCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -262,6 +290,89 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Compact App Switcher (FORGE AI & NEXUS AI only) */}
+            <div ref={switcherRef} className="relative">
+              <button
+                onClick={() => setSwitcherOpen((v) => !v)}
+                aria-label="Chuyển ứng dụng trong hệ sinh thái"
+                title="Chuyển ứng dụng"
+                className="flex items-center justify-center gap-1.5 h-10 md:h-9 min-w-[40px] md:min-w-0 px-2.5 rounded-lg bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/10 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#F1F5F9] transition-colors whitespace-nowrap shrink-0"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xl:inline">Ứng dụng</span>
+              </button>
+
+              {switcherOpen && (
+                <div className="absolute right-0 mt-2 w-60 rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/10 shadow-xl p-1.5 z-50 space-y-1">
+                  <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
+                    Hệ sinh thái AI
+                  </div>
+                  <button
+                    onClick={() => {
+                      setSwitcherOpen(false);
+                      handleNav('dashboard');
+                    }}
+                    className="w-full px-3 py-2 rounded-lg text-left bg-[#2563EB]/10 dark:bg-[#4F7CFF]/15 text-[#2563EB] dark:text-[#7DA0FF] text-xs"
+                  >
+                    <div className="font-semibold">FORGE AI</div>
+                    <div className="text-[11px] opacity-80">Đang mở · Studio tài liệu</div>
+                  </button>
+
+                  {safeNexusUrl ? (
+                    <a
+                      href={safeNexusUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setSwitcherOpen(false)}
+                      className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-left hover:bg-slate-100 dark:hover:bg-white/[0.06] text-xs text-[#0F172A] dark:text-[#F1F5F9]"
+                    >
+                      <div>
+                        <div className="font-semibold">NEXUS AI</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Mở trung tâm nghiên cứu
+                        </div>
+                      </div>
+                      <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    </a>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setSwitcherOpen(false);
+                        handleNav('settings');
+                        notify('info', 'Nhập đường dẫn NEXUS AI trong Settings để bật chuyển nhanh.');
+                      }}
+                      className="w-full px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-white/[0.06] text-xs text-[#0F172A] dark:text-[#F1F5F9]"
+                    >
+                      <div className="font-semibold">NEXUS AI</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Chưa cấu hình URL · Mở Settings
+                      </div>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Header Ecosystem Inbox button */}
+            <button
+              onClick={() => handleNav('ecosystem')}
+              aria-label="Hộp thư Ecosystem"
+              title="Hộp thư Ecosystem"
+              className={`flex items-center justify-center gap-1.5 h-10 md:h-9 min-w-[40px] md:min-w-0 px-2.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                activeModule === 'ecosystem'
+                  ? 'border-[#2563EB] dark:border-[#4F7CFF] bg-[#2563EB]/10 dark:bg-[#4F7CFF]/15 text-[#2563EB] dark:text-[#7DA0FF]'
+                  : 'bg-white dark:bg-[#131720] border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#F1F5F9]'
+              }`}
+            >
+              <Inbox className="w-4 h-4 md:w-3.5 md:h-3.5 shrink-0" />
+              <span className="hidden md:inline">Inbox</span>
+              {pendingCount > 0 && (
+                <span className="font-mono text-[11px] font-semibold tabular-nums text-[#2563EB] dark:text-[#7DA0FF]">
+                  {pendingCount}
+                </span>
+              )}
+            </button>
+
             <button
               onClick={() => setSearchOpen(true)}
               aria-label="Tìm nhanh"

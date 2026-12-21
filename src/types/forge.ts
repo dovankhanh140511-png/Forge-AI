@@ -8,6 +8,7 @@ export type ModuleId =
   | 'editor'
   | 'projects'
   | 'files'
+  | 'ecosystem'
   | 'settings';
 
 export type ThemeMode = 'dark' | 'light';
@@ -16,6 +17,56 @@ export interface UserPreferences {
   theme: ThemeMode;
   defaultLanguage: 'vi' | 'en';
   defaultTone: string;
+  nexusUrl: string;
+}
+
+export interface Citation {
+  title: string;
+  url?: string;
+  locationRef?: string;
+}
+
+export type ForgeOutputHint = 'report' | 'slides' | 'quiz' | 'study_guide';
+export type EcosystemApp = 'nexus' | 'forge';
+export type PacketStatus = 'pending' | 'accepted' | 'rejected';
+
+export interface SharedPacket {
+  id: string;
+  ownerId: string;
+  sourceApp: EcosystemApp;
+  targetApp: EcosystemApp;
+  status: PacketStatus;
+  title: string;
+  summary?: string;
+  content?: string;
+  forgeOutputHint?: ForgeOutputHint;
+  artifactType?: string;
+  citations: Citation[];
+  createdAt: number | null;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  ownerId: string;
+  action: 'packet_accepted' | 'packet_rejected' | 'packet_sent';
+  packetId: string;
+  sourceApp: EcosystemApp;
+  targetApp: EcosystemApp;
+  detail?: string;
+  createdAt: number | null;
+}
+
+export interface EcosystemConsent {
+  enabled: boolean;
+  updatedAt?: number | null;
+}
+
+export interface SendToNexusPayload {
+  title: string;
+  summary: string;
+  content: string;
+  artifactType: 'document' | 'report' | 'slides' | 'quiz' | 'study_guide';
+  citations: Citation[];
 }
 
 export interface Project {
@@ -54,6 +105,8 @@ export interface ForgeDocument {
   tags: string[];
   sourceImageUrl?: string;
   analyses: DocumentAnalysis[];
+  citations?: Citation[];
+  sourcePacketId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -131,12 +184,14 @@ export interface Presentation {
   accentColor: string;
   fontSizeScale: number; // 0.85 to 1.2
   sourceDocumentIds: string[];
+  citations?: Citation[];
+  sourcePacketId?: string;
   slides: SlideItem[];
   createdAt: number;
   updatedAt: number;
 }
 
-export type ReportType = 'academic' | 'research' | 'project' | 'analysis';
+export type ReportType = 'academic' | 'research' | 'project' | 'analysis' | 'study_guide';
 
 export interface ReportTable {
   caption: string;
@@ -171,6 +226,8 @@ export interface ReportDoc {
   executiveSummary: string;
   language: 'vi' | 'en';
   sourceDocumentIds: string[];
+  citations?: Citation[];
+  sourcePacketId?: string;
   sections: ReportSection[];
   createdAt: number;
   updatedAt: number;
@@ -202,6 +259,8 @@ export interface QuizSet {
   topic: string;
   difficulty: QuizDifficulty;
   sourceDocumentIds: string[];
+  citations?: Citation[];
+  sourcePacketId?: string;
   questions: QuizQuestion[];
   flashcards: Flashcard[];
   bestScore?: { correct: number; total: number; takenAt: number };
@@ -278,5 +337,8 @@ export interface HandoffPayload {
   documentIds?: string[];
   initialTitle?: string;
   initialText?: string;
+  forgeOutputHint?: ForgeOutputHint;
+  citations?: Citation[];
+  sourcePacketId?: string;
   timestamp: number;
 }

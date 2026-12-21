@@ -15,19 +15,27 @@ import {
   Area,
   AreaChart,
 } from 'recharts';
-import { Download, FileText, Loader2, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
+import { Download, FileText, Loader2, Pencil, Plus, Printer, Send, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { ReportChart, ReportDoc, ReportSection, ReportType } from '../types/forge';
+import { useEcosystem } from '../context/EcosystemContext';
+import { Citation, ReportChart, ReportDoc, ReportSection, ReportType } from '../types/forge';
 import { aiGenerateReport } from '../lib/aiClient';
 import { uid } from '../lib/storage';
 import { exportReportDocx, exportReportMarkdown } from '../lib/exporters';
+import {
+  buildReportMarkdownPayload,
+  collectCitations,
+  formatCitationsForPrompt,
+} from '../lib/ecosystem';
 import { MarkdownView } from '../components/MarkdownView';
+import { CitationsBlock } from '../components/CitationsBlock';
 
 const CHART_COLORS = ['#4F7CFF', '#10B981', '#F59E0B', '#0EA5E9', '#8B5CF6', '#EC4899'];
 
 const REPORT_TYPES: Array<{ id: ReportType; label: string }> = [
   { id: 'research', label: 'Báo cáo nghiên cứu' },
   { id: 'academic', label: 'Báo cáo học tập' },
+  { id: 'study_guide', label: 'Study Guide / Cẩm nang học tập' },
   { id: 'project', label: 'Báo cáo dự án' },
   { id: 'analysis', label: 'Báo cáo phân tích' },
 ];
@@ -97,6 +105,7 @@ export const ReportBuilderView: React.FC = () => {
     handoff,
     consumeHandoff,
   } = useWorkspace();
+  const { openSendModal } = useEcosystem();
 
   const [mode, setMode] = useState<'create' | 'view'>(reports.length > 0 ? 'view' : 'create');
   const [activeId, setActiveId] = useState<string | null>(reports[0]?.id ?? null);
@@ -108,6 +117,8 @@ export const ReportBuilderView: React.FC = () => {
   const [sectionCount, setSectionCount] = useState(5);
   const [language, setLanguage] = useState<'vi' | 'en'>(prefs.defaultLanguage);
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+  const [pendingCitations, setPendingCitations] = useState<Citation[]>([]);
+  const [pendingPacketId, setPendingPacketId] = useState<string | undefined>(undefined);
   const [generating, setGenerating] = useState(false);
   const [exportingDocx, setExportingDocx] = useState(false);
 
@@ -117,6 +128,13 @@ export const ReportBuilderView: React.FC = () => {
     if (handoff && handoff.target === 'reports') {
       if (handoff.initialTitle) setTopic(handoff.initialTitle);
       if (handoff.documentIds?.length) setSelectedDocIds(handoff.documentIds);
+      if (handoff.forgeOutputHint === 'study_guide') {
+        setReportType('study_guide');
+      } else if (handoff.forgeOutputHint === 'report') {
+        setReportType('research');
+      }
+      setPendingCitations(handoff.citations ?? []);
+      setPendingPacketId(handoff.sourcePacketId);
       setMode('create');
       consumeHandoff();
     }
@@ -127,10 +145,12 @@ export const ReportBuilderView: React.FC = () => {
     if (!topic.trim()) return;
     setGenerating(true);
     try {
-      const sourceText = documents
-        .filter((d) => selectedDocIds.includes(d.id))
-        .map((d) => `--- ${d.name} ---\n${d.extractedText}`)
-        .join('\n\n');
+      const mergedCitations = collectCitations(pendingCitations, documents, selectedDocIds);
+      const sourceText =
+        documents
+          .filter((d) => selectedDocIds.includes(d.id))
+          .map((d) => `--- ${d.name} ---\n${d.extractedText}`)
+          .join('\n\n') + formatCitationsForPrompt(mergedCitations);
 
       const res = await aiGenerateReport({
         topic: topic.trim(),
@@ -152,11 +172,15 @@ export const ReportBuilderView: React.FC = () => {
         executiveSummary: res.executiveSummary,
         language,
         sourceDocumentIds: selectedDocIds,
+        citations: mergedCitations,
+        sourcePacketId: pendingPacketId,
         sections: res.sections.map((s) => ({ ...s, id: uid('sec') })),
         createdAt: now,
         updatedAt: now,
       };
       await saveReport(report);
+      setPendingCitations([]);
+      setPendingPacketId(undefined);
       setActiveId(report.id);
       setMode('view');
       await logHistory({
@@ -283,6 +307,13 @@ export const ReportBuilderView: React.FC = () => {
               PDF
             </button>
             <button
+              onClick={() => openSendModal(buildReportMarkdownPayload(activeReport))}
+              className="h-9 px-3 rounded-lg text-xs font-medium border border-[#2563EB]/40 dark:border-[#4F7CFF]/40 text-[#2563EB] dark:text-[#7DA0FF] bg-[#2563EB]/5 dark:bg-[#4F7CFF]/10 hover:bg-[#2563EB]/10 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Gửi về NEXUS AI
+            </button>
+            <button
               onClick={handleDocx}
               disabled={exportingDocx}
               className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[#2563EB] dark:bg-[#4F7CFF] text-white flex items-center gap-1.5 disabled:opacity-60"
@@ -396,6 +427,14 @@ export const ReportBuilderView: React.FC = () => {
                 })}
               </div>
             </div>
+          )}
+
+          {collectCitations(pendingCitations, documents, selectedDocIds).length > 0 && (
+            <CitationsBlock
+              citations={collectCitations(pendingCitations, documents, selectedDocIds)}
+              title="Trích dẫn gốc sẽ được bảo toàn trong báo cáo"
+              compact
+            />
           )}
 
           <div className="flex justify-end">
@@ -570,6 +609,12 @@ export const ReportBuilderView: React.FC = () => {
                 {sec.chart && sec.chart.data.length > 0 && <ReportChartBlock chart={sec.chart} />}
               </section>
             ))}
+
+            {activeReport.citations && activeReport.citations.length > 0 && (
+              <section className="pt-4 border-t border-slate-200/70 dark:border-white/[0.06]">
+                <CitationsBlock citations={activeReport.citations} />
+              </section>
+            )}
           </article>
         </div>
       )}

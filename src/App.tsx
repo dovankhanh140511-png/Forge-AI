@@ -1,8 +1,10 @@
 import React from 'react';
 import { Loader2 } from 'lucide-react';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
+import { EcosystemProvider } from './context/EcosystemContext';
 import { AppShell } from './components/AppShell';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { SendToNexusModal } from './components/SendToNexusModal';
 import { ToastStack } from './components/ToastStack';
 import { DashboardView } from './views/DashboardView';
 import { DocumentStudioView } from './views/DocumentStudioView';
@@ -13,6 +15,7 @@ import { ContentStudioView } from './views/ContentStudioView';
 import { AiEditorView } from './views/AiEditorView';
 import { ProjectsView } from './views/ProjectsView';
 import { FilesView } from './views/FilesView';
+import { EcosystemView } from './views/EcosystemView';
 import { SettingsView } from './views/SettingsView';
 
 const WorkspaceRouter: React.FC = () => {
@@ -47,6 +50,8 @@ const WorkspaceRouter: React.FC = () => {
         return <ProjectsView />;
       case 'files':
         return <FilesView />;
+      case 'ecosystem':
+        return <EcosystemView />;
       case 'settings':
         return <SettingsView />;
       default:
@@ -58,6 +63,7 @@ const WorkspaceRouter: React.FC = () => {
     <AppShell>
       {view}
       <GlobalSearchModal />
+      <SendToNexusModal />
       <ToastStack />
     </AppShell>
   );
@@ -66,7 +72,9 @@ const WorkspaceRouter: React.FC = () => {
 export default function App() {
   return (
     <WorkspaceProvider>
-      <WorkspaceRouter />
+      <EcosystemProvider>
+        <WorkspaceRouter />
+      </EcosystemProvider>
     </WorkspaceProvider>
   );
 }

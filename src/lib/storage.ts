@@ -34,6 +34,7 @@ const DEFAULT_PREFS: UserPreferences = {
   theme: 'dark',
   defaultLanguage: 'vi',
   defaultTone: 'Chuyên nghiệp & rõ ràng',
+  nexusUrl: '',
 };
 
 export function loadPreferences(): UserPreferences {
@@ -44,7 +45,11 @@ export function loadPreferences(): UserPreferences {
     return {
       theme: parsed.theme === 'light' ? 'light' : 'dark',
       defaultLanguage: parsed.defaultLanguage === 'en' ? 'en' : 'vi',
-      defaultTone: typeof parsed.defaultTone === 'string' && parsed.defaultTone ? parsed.defaultTone : DEFAULT_PREFS.defaultTone,
+      defaultTone:
+        typeof parsed.defaultTone === 'string' && parsed.defaultTone
+          ? parsed.defaultTone
+          : DEFAULT_PREFS.defaultTone,
+      nexusUrl: typeof parsed.nexusUrl === 'string' ? parsed.nexusUrl : '',
     };
   } catch {
     return DEFAULT_PREFS;

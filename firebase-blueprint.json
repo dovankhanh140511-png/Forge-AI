@@ -1,0 +1,74 @@
+{
+  "entities": {
+    "Citation": {
+      "title": "Citation",
+      "description": "Original source citation preserved from NEXUS AI packets and exported with FORGE AI outputs.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 300, "description": "Source title." },
+        "url": { "type": "string", "maxLength": 1000, "description": "Optional http(s) URL to original source." },
+        "locationRef": { "type": "string", "maxLength": 200, "description": "Page, slide, section, or timestamp reference." }
+      },
+      "required": ["title"]
+    },
+    "SharedPacket": {
+      "title": "SharedPacket",
+      "description": "Cross-app knowledge packet exchanged between NEXUS AI and FORGE AI under strict user ownership.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceApp": { "type": "string", "enum": ["nexus", "forge"] },
+        "targetApp": { "type": "string", "enum": ["forge", "nexus"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "content": { "type": "string", "maxLength": 250000 },
+        "forgeOutputHint": { "type": "string", "enum": ["report", "slides", "quiz", "study_guide"] },
+        "artifactType": { "type": "string", "maxLength": 64 },
+        "citations": { "type": "array", "description": "Preserved original citations (bounded array)." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sourceApp", "targetApp", "status", "title", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only record of packet accept, reject, and send actions in FORGE AI.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "enum": ["packet_accepted", "packet_rejected", "packet_sent"] },
+        "packetId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceApp": { "type": "string", "enum": ["nexus", "forge"] },
+        "targetApp": { "type": "string", "enum": ["forge", "nexus"] },
+        "detail": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "action", "packetId", "sourceApp", "targetApp", "createdAt"]
+    },
+    "EcosystemConsent": {
+      "title": "EcosystemConsent",
+      "description": "Explicit user consent toggle controlling outbound packet creation from FORGE AI to NEXUS AI.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "enabled", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}/shared_packets/{packetId}": {
+      "schema": { "$ref": "#/entities/SharedPacket" },
+      "description": "Per-user incoming (nexus -> forge) and outgoing (forge -> nexus) learning packets."
+    },
+    "/users/{uid}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only per-user audit trail for ecosystem packet decisions."
+    },
+    "/users/{uid}/consents/{consentId}": {
+      "schema": { "$ref": "#/entities/EcosystemConsent" },
+      "description": "Per-user consent flags (e.g., forge_to_nexus)."
+    }
+  }
+}

@@ -13,9 +13,16 @@ import {
   WidthType,
 } from 'docx';
 import { saveAs } from 'file-saver';
-import { Presentation, QuizSet, ReportDoc, SlideItem } from '../types/forge';
+import { Citation, Presentation, QuizSet, ReportDoc, SlideItem } from '../types/forge';
 import { getSlideTheme } from './themes';
 import { sanitizeFilename } from './fileParser';
+
+function formatCitationLine(c: Citation, idx: number): string {
+  const parts = [`[${idx + 1}] ${c.title}`];
+  if (c.locationRef) parts.push(`(${c.locationRef})`);
+  if (c.url) parts.push(`— ${c.url}`);
+  return parts.join(' ');
+}
 
 function stripHash(hex: string): string {
   return hex.replace('#', '');
@@ -456,6 +463,45 @@ export async function exportPresentationPptx(pres: Presentation): Promise<void> 
     }
   }
 
+  if (pres.citations && pres.citations.length > 0) {
+    const citSlide = pptx.addSlide();
+    citSlide.background = { color: bg };
+    citSlide.addShape(pptx.ShapeType.rect, {
+      x: 0,
+      y: 0,
+      w: 13.333,
+      h: 0.08,
+      fill: { color: accent },
+    });
+    citSlide.addText('Nguồn trích dẫn gốc', {
+      x: 0.65,
+      y: 0.52,
+      w: 12.0,
+      h: 0.65,
+      fontFace: FONT,
+      fontSize: Math.round(26 * scale),
+      bold: true,
+      color: textCol,
+    });
+    citSlide.addText(
+      pres.citations.map((c, ci) => ({
+        text: formatCitationLine(c, ci),
+        options: { bullet: false, breakLine: true },
+      })),
+      {
+        x: 0.65,
+        y: 1.4,
+        w: 12.0,
+        h: 5.3,
+        fontFace: FONT,
+        fontSize: Math.round(13 * scale),
+        color: muted,
+        paraSpaceAfter: 8,
+        valign: 'top',
+      }
+    );
+  }
+
   await pptx.writeFile({ fileName: `${sanitizeFilename(pres.title)}.pptx` });
 }
 
@@ -519,6 +565,21 @@ export function exportPresentationHtml(pres: Presentation): void {
     })
     .join('\n');
 
+  const citationsSlideHtml =
+    pres.citations && pres.citations.length > 0
+      ? `<section class="slide" data-index="${pres.slides.length}" data-notes="Danh sách nguồn trích dẫn gốc được bảo toàn từ gói tin NEXUS AI."><h2>Nguồn trích dẫn gốc</h2><ul class="bullets">${pres.citations
+          .map((c, ci) => {
+            const safeTitle = escapeHtml(c.title);
+            const loc = c.locationRef ? ` <span style="opacity:.75;font-family:monospace">(${escapeHtml(c.locationRef)})</span>` : '';
+            const safeUrl =
+              c.url && /^https?:\/\//i.test(c.url)
+                ? ` — <a href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">${escapeHtml(c.url)}</a>`
+                : '';
+            return `<li><strong>[${ci + 1}]</strong> ${safeTitle}${loc}${safeUrl}</li>`;
+          })
+          .join('')}</ul><div class="footer">${escapeHtml(pres.title)} · Nguồn trích dẫn</div></section>`
+      : '';
+
   const html = `<!doctype html>
 <html lang="${pres.language}">
 <head>
@@ -575,10 +636,10 @@ export function exportPresentationHtml(pres: Presentation): void {
 </style>
 </head>
 <body>
-  <div class="stage">${slidesHtml}</div>
+  <div class="stage">${slidesHtml}${citationsSlideHtml}</div>
   <div class="controls">
     <button onclick="prev()">← Trước</button>
-    <span id="counter">1 / ${pres.slides.length}</span>
+    <span id="counter">1 / ${pres.slides.length + (citationsSlideHtml ? 1 : 0)}</span>
     <button onclick="next()">Tiếp →</button>
     <button onclick="toggleNotes()">Ghi chú</button>
   </div>
@@ -784,6 +845,24 @@ export async function exportReportDocx(report: ReportDoc): Promise<void> {
     }
   });
 
+  if (report.citations && report.citations.length > 0) {
+    children.push(
+      new Paragraph({
+        text: report.language === 'vi' ? 'Nguồn trích dẫn gốc' : 'Original Citations',
+        heading: HeadingLevel.HEADING_1,
+        spacing: { before: 320, after: 120 },
+      })
+    );
+    report.citations.forEach((c, ci) => {
+      children.push(
+        new Paragraph({
+          text: formatCitationLine(c, ci),
+          spacing: { after: 70 },
+        })
+      );
+    });
+  }
+
   const doc = new Document({
     sections: [{ children }],
   });
@@ -826,6 +905,16 @@ export function exportReportMarkdown(report: ReportDoc): void {
     }
   });
 
+  if (report.citations && report.citations.length > 0) {
+    parts.push('## Nguồn trích dẫn gốc', '');
+    report.citations.forEach((c, ci) => {
+      const link = c.url && /^https?:\/\//i.test(c.url) ? `[${c.title}](${c.url})` : c.title;
+      const loc = c.locationRef ? ` · \`${c.locationRef}\`` : '';
+      parts.push(`${ci + 1}. ${link}${loc}`);
+    });
+    parts.push('');
+  }
+
   exportTextFile(`${report.title}.md`, parts.join('\n'), 'text/markdown;charset=utf-8');
 }
 
@@ -842,6 +931,14 @@ export function exportQuizMarkdown(quiz: QuizSet): void {
     lines.push('## Flashcards');
     quiz.flashcards.forEach((c, i) => {
       lines.push(`- **Thẻ ${i + 1}:** ${c.front} → ${c.back}`);
+    });
+  }
+  if (quiz.citations && quiz.citations.length > 0) {
+    lines.push('', '## Nguồn trích dẫn gốc');
+    quiz.citations.forEach((c, ci) => {
+      const link = c.url && /^https?:\/\//i.test(c.url) ? `[${c.title}](${c.url})` : c.title;
+      const loc = c.locationRef ? ` · \`${c.locationRef}\`` : '';
+      lines.push(`${ci + 1}. ${link}${loc}`);
     });
   }
   exportTextFile(`${quiz.title}.md`, lines.join('\n'), 'text/markdown;charset=utf-8');
@@ -880,6 +977,14 @@ export async function exportQuizDocx(quiz: QuizSet): Promise<void> {
       })
     );
   });
+  if (quiz.citations && quiz.citations.length > 0) {
+    children.push(
+      new Paragraph({ text: 'Phần III — Nguồn trích dẫn gốc', heading: HeadingLevel.HEADING_1, spacing: { before: 320, after: 120 } })
+    );
+    quiz.citations.forEach((c, ci) => {
+      children.push(new Paragraph({ text: formatCitationLine(c, ci), spacing: { after: 70 } }));
+    });
+  }
   const doc = new Document({ sections: [{ children }] });
   const blob = await Packer.toBlob(doc);
   saveAs(blob, `${sanitizeFilename(quiz.title)}.docx`);

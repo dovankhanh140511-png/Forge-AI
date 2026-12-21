@@ -498,7 +498,7 @@ ${sourceText ? `\nTài liệu nguồn:\n${truncateContext(sourceText, 25000)}` :
   // 5. Report Builder
   const reportSchema = z.object({
     topic: z.string().min(2).max(500),
-    reportType: z.enum(['academic', 'research', 'project', 'analysis']).default('research'),
+    reportType: z.enum(['academic', 'research', 'project', 'analysis', 'study_guide']).default('research'),
     sourceText: z.string().max(60000).optional().default(''),
     language: z.enum(['vi', 'en']).default('vi'),
     author: z.string().max(150).optional().default('FORGE AI Workspace'),
@@ -520,6 +520,8 @@ ${sourceText ? `\nTài liệu nguồn:\n${truncateContext(sourceText, 25000)}` :
         research: 'Báo cáo nghiên cứu (Research Report)',
         project: 'Báo cáo dự án (Project Report)',
         analysis: 'Báo cáo phân tích (Analytical Report)',
+        study_guide:
+          'Cẩm nang học tập / Study Guide có cấu trúc rõ ràng (Khái niệm cốt lõi, Ghi chú trọng tâm, Ví dụ minh họa, Câu hỏi tự ôn tập và Mẹo ghi nhớ)',
       };
 
       const prompt = `Soạn ${typeMap[reportType]} chuyên nghiệp bằng ${langLabel} gồm ${sectionCount} chương/mục rõ ràng.

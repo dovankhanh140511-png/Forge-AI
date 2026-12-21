@@ -7,15 +7,23 @@ import {
   FileText,
   Loader2,
   RotateCw,
+  Send,
   Shuffle,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { QuizDifficulty, QuizSet } from '../types/forge';
+import { useEcosystem } from '../context/EcosystemContext';
+import { Citation, QuizDifficulty, QuizSet } from '../types/forge';
 import { aiGenerateQuiz } from '../lib/aiClient';
 import { uid } from '../lib/storage';
 import { exportQuizDocx, exportQuizMarkdown } from '../lib/exporters';
+import {
+  buildQuizPayload,
+  collectCitations,
+  formatCitationsForPrompt,
+} from '../lib/ecosystem';
+import { CitationsBlock } from '../components/CitationsBlock';
 
 const DIFF_LABELS: Record<QuizDifficulty, string> = {
   easy: 'Cơ bản (Dễ)',
@@ -35,6 +43,7 @@ export const QuizMakerView: React.FC = () => {
     handoff,
     consumeHandoff,
   } = useWorkspace();
+  const { openSendModal } = useEcosystem();
 
   const [mode, setMode] = useState<'create' | 'practice' | 'flashcards' | 'key'>(
     quizzes.length > 0 ? 'practice' : 'create'
@@ -48,6 +57,8 @@ export const QuizMakerView: React.FC = () => {
   const [essayCount, setEssayCount] = useState(2);
   const [fcCount, setFcCount] = useState(6);
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+  const [pendingCitations, setPendingCitations] = useState<Citation[]>([]);
+  const [pendingPacketId, setPendingPacketId] = useState<string | undefined>(undefined);
   const [generating, setGenerating] = useState(false);
 
   // Practice state
@@ -65,6 +76,8 @@ export const QuizMakerView: React.FC = () => {
     if (handoff && handoff.target === 'quizzes') {
       if (handoff.initialTitle) setTopic(handoff.initialTitle);
       if (handoff.documentIds?.length) setSelectedDocIds(handoff.documentIds);
+      setPendingCitations(handoff.citations ?? []);
+      setPendingPacketId(handoff.sourcePacketId);
       setMode('create');
       consumeHandoff();
     }
@@ -75,10 +88,12 @@ export const QuizMakerView: React.FC = () => {
     if (!topic.trim()) return;
     setGenerating(true);
     try {
-      const sourceText = documents
-        .filter((d) => selectedDocIds.includes(d.id))
-        .map((d) => `--- ${d.name} ---\n${d.extractedText}`)
-        .join('\n\n');
+      const mergedCitations = collectCitations(pendingCitations, documents, selectedDocIds);
+      const sourceText =
+        documents
+          .filter((d) => selectedDocIds.includes(d.id))
+          .map((d) => `--- ${d.name} ---\n${d.extractedText}`)
+          .join('\n\n') + formatCitationsForPrompt(mergedCitations);
 
       const res = await aiGenerateQuiz({
         topic: topic.trim(),
@@ -98,12 +113,16 @@ export const QuizMakerView: React.FC = () => {
         topic: topic.trim(),
         difficulty,
         sourceDocumentIds: selectedDocIds,
+        citations: mergedCitations,
+        sourcePacketId: pendingPacketId,
         questions: res.questions.map((q) => ({ ...q, id: uid('q') })),
         flashcards: res.flashcards.map((c) => ({ ...c, id: uid('fc') })),
         createdAt: now,
         updatedAt: now,
       };
       await saveQuiz(quiz);
+      setPendingCitations([]);
+      setPendingPacketId(undefined);
       setActiveId(quiz.id);
       setAnswers({});
       setGraded(false);
@@ -193,13 +212,20 @@ export const QuizMakerView: React.FC = () => {
         </div>
 
         {activeQuiz && mode !== 'create' && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => exportQuizMarkdown(activeQuiz)}
               className="h-9 px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/10 bg-white dark:bg-[#131720] flex items-center gap-1.5"
             >
               <FileText className="w-3.5 h-3.5" />
               MD
+            </button>
+            <button
+              onClick={() => openSendModal(buildQuizPayload(activeQuiz))}
+              className="h-9 px-3 rounded-lg text-xs font-medium border border-[#2563EB]/40 dark:border-[#4F7CFF]/40 text-[#2563EB] dark:text-[#7DA0FF] bg-[#2563EB]/5 dark:bg-[#4F7CFF]/10 hover:bg-[#2563EB]/10 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Gửi về NEXUS AI
             </button>
             <button
               onClick={async () => {
@@ -330,6 +356,14 @@ export const QuizMakerView: React.FC = () => {
                 })}
               </div>
             </div>
+          )}
+
+          {collectCitations(pendingCitations, documents, selectedDocIds).length > 0 && (
+            <CitationsBlock
+              citations={collectCitations(pendingCitations, documents, selectedDocIds)}
+              title="Trích dẫn gốc sẽ được bảo toàn trong bộ câu hỏi"
+              compact
+            />
           )}
 
           <div className="flex justify-end">
@@ -576,6 +610,10 @@ export const QuizMakerView: React.FC = () => {
             ))}
           </div>
         </div>
+      )}
+
+      {activeQuiz && mode !== 'create' && activeQuiz.citations && activeQuiz.citations.length > 0 && (
+        <CitationsBlock citations={activeQuiz.citations} />
       )}
     </div>
   );
