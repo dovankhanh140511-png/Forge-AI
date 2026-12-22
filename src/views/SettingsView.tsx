@@ -1,11 +1,27 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Download, Loader2, LogIn, LogOut, Moon, Sun, Trash2, Upload } from 'lucide-react';
+import {
+  CheckCircle2,
+  Download,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  LogIn,
+  LogOut,
+  Moon,
+  ShieldCheck,
+  Sun,
+  Trash2,
+  Upload,
+  XCircle,
+} from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useEcosystem } from '../context/EcosystemContext';
 import { estimateBytes } from '../lib/storage';
 import { formatBytes } from '../lib/fileParser';
 import { exportJsonFile } from '../lib/exporters';
 import { ECOSYSTEM_PROJECT_ID } from '../lib/firebase';
+import { getStoredByokKey, setStoredByokKey, testByokKey } from '../lib/byok';
 import { WorkspaceBackup } from '../types/forge';
 
 export const SettingsView: React.FC = () => {
@@ -38,6 +54,67 @@ export const SettingsView: React.FC = () => {
 
   const fileRef = useRef<HTMLInputElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+
+  const [savedByokKey, setSavedByokKey] = useState<string>(() => getStoredByokKey());
+  const [byokInput, setByokInput] = useState<string>(() => getStoredByokKey());
+  const [showByokKey, setShowByokKey] = useState(false);
+  const [testingByok, setTestingByok] = useState(false);
+  const [byokTestResult, setByokTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const handleSaveByok = () => {
+    const trimmed = byokInput.trim();
+    setStoredByokKey(trimmed);
+    setSavedByokKey(trimmed);
+    setByokInput(trimmed);
+    setByokTestResult(null);
+    if (trimmed) {
+      notify('success', 'Đã lưu Gemini API Key cá nhân (BYOK) trên trình duyệt.');
+    } else {
+      notify('info', 'Đã xóa key cá nhân. Hệ thống sẽ dùng key mặc định của máy chủ.');
+    }
+  };
+
+  const handleClearByok = () => {
+    setStoredByokKey('');
+    setSavedByokKey('');
+    setByokInput('');
+    setByokTestResult(null);
+    notify('info', 'Đã xóa Gemini API Key cá nhân.');
+  };
+
+  const handleTestByok = async () => {
+    const candidate = byokInput.trim();
+    if (!candidate) {
+      setByokTestResult({ ok: false, message: 'Vui lòng nhập API Key trước khi kiểm tra.' });
+      return;
+    }
+    setTestingByok(true);
+    setByokTestResult(null);
+    try {
+      const res = await testByokKey(candidate);
+      if (res.ok) {
+        setByokTestResult({
+          ok: true,
+          message: `Key hoạt động tốt (${res.model ?? 'Gemini'}, ${res.latencyMs ?? 0} ms).`,
+        });
+      } else {
+        setByokTestResult({
+          ok: false,
+          message: res.error || 'Key không hợp lệ.',
+        });
+      }
+    } catch (err) {
+      setByokTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Không thể kiểm tra API Key.',
+      });
+    } finally {
+      setTestingByok(false);
+    }
+  };
 
   const storageBytes = useMemo(
     () =>
@@ -80,9 +157,106 @@ export const SettingsView: React.FC = () => {
       <div>
         <h1 className="font-display text-xl font-bold text-[#0F172A] dark:text-[#F1F5F9]">Settings</h1>
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          Tùy chỉnh trải nghiệm studio và quản lý dữ liệu lưu trữ cục bộ.
+          Tùy chỉnh trải nghiệm studio, khóa API cá nhân (BYOK) và quản lý dữ liệu lưu trữ cục bộ.
         </p>
       </div>
+
+      {/* BYOK - Bring Your Own Key */}
+      <section className="p-6 rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/[0.08] space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-semibold text-[#0F172A] dark:text-[#F1F5F9] flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#2563EB] dark:text-[#4F7CFF]" />
+              BYOK — Gemini API Key cá nhân
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Tự nhập Google Gemini API Key của bạn. Key chỉ lưu trong <span className="font-mono">localStorage</span> của trình duyệt này và được gửi qua header cho các yêu cầu AI; nếu để trống, hệ thống sẽ dùng key mặc định của máy chủ.
+            </p>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 ${
+              savedByokKey
+                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/10'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            {savedByokKey ? 'Đang dùng Key cá nhân (BYOK)' : 'Đang dùng Key mặc định hệ thống'}
+          </span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1">
+            <input
+              type={showByokKey ? 'text' : 'password'}
+              value={byokInput}
+              onChange={(e) => {
+                setByokInput(e.target.value);
+                if (byokTestResult) setByokTestResult(null);
+              }}
+              placeholder="AIzaSy... (Nhập Gemini API Key của bạn)"
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full h-10 pl-3.5 pr-10 rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/10 text-sm font-mono text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/40 dark:focus:ring-[#4F7CFF]/40"
+            />
+            <button
+              type="button"
+              onClick={() => setShowByokKey((v) => !v)}
+              title={showByokKey ? 'Ẩn API Key' : 'Hiện API Key'}
+              aria-label={showByokKey ? 'Ẩn API Key' : 'Hiện API Key'}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+            >
+              {showByokKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleSaveByok}
+              className="h-10 px-4 rounded-lg text-xs font-medium bg-[#2563EB] dark:bg-[#4F7CFF] text-white hover:opacity-90 whitespace-nowrap"
+            >
+              Lưu Key
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleTestByok()}
+              disabled={testingByok || !byokInput.trim()}
+              className="h-10 px-3.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06] inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+            >
+              {testingByok && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Test Key
+            </button>
+            {(savedByokKey || byokInput) && (
+              <button
+                type="button"
+                onClick={handleClearByok}
+                title="Xóa API Key cá nhân"
+                className="h-10 px-3 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/20 hover:bg-rose-500/10 whitespace-nowrap"
+              >
+                Xóa
+              </button>
+            )}
+          </div>
+        </div>
+
+        {byokTestResult && (
+          <div
+            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs ${
+              byokTestResult.ok
+                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20'
+                : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20'
+            }`}
+          >
+            {byokTestResult.ok ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <XCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{byokTestResult.message}</span>
+          </div>
+        )}
+      </section>
 
       {/* Appearance */}
       <section className="p-6 rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-white/[0.08] space-y-4">
