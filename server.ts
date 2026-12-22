@@ -14,12 +14,15 @@ const TEXT_MODEL = 'gemini-helium';
 const FALLBACK_TEXT_MODEL = 'gemini-3.5-flash-lite';
 let heliumCooldownUntil = 0;
 
-function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+function getAiClient(req?: Request): GoogleGenAI {
+  const headerKey = req?.header('x-gemini-api-key')?.trim();
+  const envKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = headerKey || (envKey && envKey !== 'MY_GEMINI_API_KEY' ? envKey : '');
   if (!apiKey) {
-    throw Object.assign(new Error('Chưa cấu hình khóa API trên máy chủ (Settings > Secrets).'), {
-      statusCode: 500,
-    });
+    throw Object.assign(
+      new Error('Chưa cấu hình khóa API. Vui lòng nhập Gemini API Key (BYOK) trong Settings hoặc cấu hình trên máy chủ.'),
+      { statusCode: 401 }
+    );
   }
   return new GoogleGenAI({
     apiKey,
@@ -186,11 +189,55 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '20mb' }));
 
-  app.get('/api/health', (_req: Request, res: Response) => {
+  app.get('/api/health', (req: Request, res: Response) => {
+    const serverKey = process.env.GEMINI_API_KEY?.trim();
+    const hasServerApiKey = Boolean(serverKey && serverKey !== 'MY_GEMINI_API_KEY');
+    const hasCustomKey = Boolean(req.header('x-gemini-api-key')?.trim());
     res.json({
       ok: true,
-      hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+      hasApiKey: hasServerApiKey || hasCustomKey,
+      hasServerApiKey,
     });
+  });
+
+  app.post('/api/ai/test-key', async (req: Request, res: Response) => {
+    const apiKey = req.header('x-gemini-api-key')?.trim() || (typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '');
+    if (!apiKey) {
+      return res.status(400).json({ ok: false, error: 'Vui lòng nhập API Key để kiểm tra.' });
+    }
+    const started = Date.now();
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          timeout: 15000,
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+      await ai.interactions.create({
+        model: FALLBACK_TEXT_MODEL,
+        input: 'Reply with OK',
+      });
+      return res.json({
+        ok: true,
+        model: FALLBACK_TEXT_MODEL,
+        latencyMs: Date.now() - started,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isAuth =
+        msg.includes('401') ||
+        msg.includes('403') ||
+        msg.includes('API_KEY_INVALID') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.toLowerCase().includes('api key');
+      return res.status(isAuth ? 401 : 502).json({
+        ok: false,
+        error: isAuth
+          ? 'API Key không hợp lệ hoặc không có quyền truy cập Gemini API.'
+          : `Không thể kết nối tới Gemini (${msg.slice(0, 120)}).`,
+      });
+    }
   });
 
   // 1. Extract text & summary from PDF or Image using multimodal input
@@ -210,7 +257,7 @@ async function startServer() {
         });
       }
       const { filename, mimeType, base64Data, language } = parsed.data;
-      const ai = getAiClient();
+      const ai = getAiClient(req);
 
       const blockType = mimeType === 'application/pdf' ? 'document' : 'image';
       const promptText =
@@ -298,7 +345,7 @@ async function startServer() {
         });
       }
       const { task, documents, instruction, targetLanguage } = parsed.data;
-      const ai = getAiClient();
+      const ai = getAiClient(req);
 
       const perDocBudget = Math.max(4000, Math.floor(45000 / documents.length));
       const combinedContext = documents
@@ -398,7 +445,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Thông tin lập dàn ý slide chưa hợp lệ.' });
       }
       const { topic, sourceText, slideCount, audience, style, purpose, language } = parsed.data;
-      const ai = getAiClient();
+      const ai = getAiClient(req);
 
       const langLabel = language === 'vi' ? 'Tiếng Việt' : 'English';
       const prompt = `Lập dàn ý bài thuyết trình gồm ĐÚNG ${slideCount} slide bằng ${langLabel}.
@@ -495,7 +542,7 @@ Slide 1 nên dùng layout "title", slide cuối nên dùng layout "closing". Cá
         return res.status(400).json({ error: 'Dữ liệu dàn ý slide không hợp lệ.' });
       }
       const { topic, deckTitle, sourceText, audience, style, purpose, language, outline } = parsed.data;
-      const ai = getAiClient();
+      const ai = getAiClient(req);
       const langLabel = language === 'vi' ? 'Tiếng Việt' : 'English';
 
       const prompt = `Tạo bộ slide thuyết trình hoàn chỉnh, sẵn sàng xuất PowerPoint 16:9 bằng ${langLabel} dựa trên dàn ý đã duyệt bên dưới.
@@ -626,7 +673,7 @@ ${sourceText ? `\nTài liệu nguồn:\n${truncateContext(sourceText, 25000)}` :
         return res.status(400).json({ error: 'Thông tin tạo báo cáo chưa hợp lệ.' });
       }
       const { topic, reportType, sourceText, language, author, sectionCount } = parsed.data;
-      const ai = getAiClient();
+      const ai = getAiClient(req);
       const langLabel = language === 'vi' ? 'Tiếng Việt' : 'English';
 
       const typeMap: Record<string, string> = {
@@ -777,7 +824,7 @@ Yêu cầu:
         flashcardCount,
         language,
       } = parsed.data;
-      const ai = getAiClient();
+      const ai = getAiClient(req);
       const langLabel = language === 'vi' ? 'Tiếng Việt' : 'English';
 
       const prompt = `Tạo bộ câu hỏi học tập bằng ${langLabel} (mức độ khó: ${difficulty}).
@@ -884,7 +931,7 @@ Quy tắc:
     };
 
     try {
-      const ai = getAiClient();
+      const ai = getAiClient(req);
       const stream = await streamInteraction(
         ai,
         {
@@ -933,7 +980,7 @@ Quy tắc:
         return res.status(400).json({ error: 'Vui lòng chọn đoạn văn bản hợp lệ.' });
       }
       const { action, selectedText, parameter } = parsed.data;
-      const ai = getAiClient();
+      const ai = getAiClient(req);
 
       const prompts: Record<string, string> = {
         rewrite: 'Viết lại đoạn văn sau mạch lạc, chuyên nghiệp hơn mà vẫn giữ đúng thông tin gốc:',

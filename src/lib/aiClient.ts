@@ -10,6 +10,8 @@ import {
   Flashcard,
 } from '../types/forge';
 
+import { getByokHeaders } from './byok';
+
 async function postJson<T>(url: string, body: unknown, signal?: AbortSignal, timeoutMs = 45000): Promise<T> {
   const controller = new AbortController();
   const onExternalAbort = () => controller.abort();
@@ -30,7 +32,7 @@ async function postJson<T>(url: string, body: unknown, signal?: AbortSignal, tim
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getByokHeaders() },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -159,7 +161,7 @@ export async function aiStreamContent(
 ): Promise<string> {
   const res = await fetch('/api/ai/content-stream', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...getByokHeaders() },
     body: JSON.stringify(params),
     signal,
   });
